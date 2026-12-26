@@ -303,4 +303,5 @@ export async function handle(req,res){
  res.end(readFileSync('public'+path))
  }catch(e){if(e.status===429)res.setHeader('Retry-After',String(e.retry||60));res.statusCode=e instanceof SyntaxError?400:e.status||500;res.end(JSON.stringify({error:e.status?e.message:'Please try again.'}))}
 }
-createServer({requestTimeout:30000,headersTimeout:12000},handle).listen(port,local?'127.0.0.1':'0.0.0.0',()=>console.log(local?'http://127.0.0.1:'+port:('Listening on port '+port)))
+export default handle
+if(!env.VERCEL)createServer({requestTimeout:30000,headersTimeout:12000},handle).listen(port,local?'127.0.0.1':'0.0.0.0',()=>console.log(local?'http://127.0.0.1:'+port:('Listening on port '+port)))
