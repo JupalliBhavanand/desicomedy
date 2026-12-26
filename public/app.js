@@ -1,14 +1,17 @@
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-let shows=[],available=false,assets=[]
+let shows=[],available=false,checkout=false,assets=[]
 async function api(path,body){
- if(body&&!available)throw Error('Bookings are temporarily unavailable.')
+ if(path==='book'&&!checkout)throw Error('Checkout is paused.')
  const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
  const out=await r.json()
  if(path==='shows'){
-  available=r.ok&&out.live===true
-  $('salesStatus').hidden=available
-  if(!available){
+  available=r.ok&&out.requests===true
+  if(checkout!==out.live)shows=[]
+  checkout=r.ok&&out.live===true
+  $('salesStatus').hidden=available&&(checkout||!out.shows?.some(s=>s.released>0&&!closed(s)))
+  $('salesStatus').textContent=available?'Ticket checkout is paused. Open mic and private event requests are open.':checkout?'Event requests are temporarily unavailable.':'Ticket sales and event requests are temporarily unavailable.'
+  if(!r.ok||!out.calendar){
    shows=[];$('spotlight').replaceChildren();$('showsList').textContent='Ticket sales are temporarily unavailable. Please check back soon.'
    throw Error('Sales unavailable')
   }
@@ -65,7 +68,7 @@ const closed=s=>Date.parse(s.starts)<=Date.now()+2100000
 function ticket(s,featured){
  const row=document.createElement('article')
  row.className='ticket'
- const label=closed(s)?'Sales closed':!s.released?'Coming soon':!s.remaining?(s.released<s.capacity?'More to come':s.sold<s.released?'All held':'Sold out'):''
+ const label=closed(s)?'Sales closed':!s.released?'Coming soon':!checkout?'Checkout paused':!s.remaining?(s.released<s.capacity?'More to come':s.sold<s.released?'All held':'Sold out'):''
  const flag=featured?'★ Featured show':label|| (s.remaining<=10?s.remaining+' left in this release':'On sale now')
  const time='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>'
  const pin='<svg viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 0 1 16 0q0 5-8 13Z"/><circle cx="12" cy="9" r="3"/></svg>'
@@ -78,7 +81,7 @@ function ticket(s,featured){
   row.firstChild.prepend(img)
  }
  row.querySelector('button').onclick=()=>book(s)
- if(!closed(s)&&!s.remaining&&s.sold<s.released){
+ if(checkout&&!closed(s)&&!s.remaining&&s.sold<s.released){
   const resume=row.querySelector('button')
   resume.disabled=false;resume.textContent='Resume checkout'
  }

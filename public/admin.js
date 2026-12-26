@@ -14,7 +14,6 @@ function signedIn(ok){
  }
 }
 async function call(path,body={}){
- if(!(await fetch('/readyz')).ok)throw Error('Live dashboard temporarily unavailable')
  const response=await fetch('/api/admin/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  const out=await response.json()
  if(response.status===401)signedIn(false)
@@ -40,7 +39,7 @@ async function dashboard(selected=$('event').value){
  if(out.live!==true)throw Error('Live dashboard unavailable')
  shows=out.shows
  signedIn(true)
- $('mode').textContent='Live inventory · Times are shown in the show’s time zone.'
+ $('mode').textContent=out.checkout===false?'Event management is available. Ticket checkout is paused.':'Live inventory · Times are shown in the show’s time zone.'
  $('event').replaceChildren(...shows.map(s=>new Option(s.title+' · '+stamp(s,s.starts),s.id)))
  if(!shows.length)$('event').add(new Option('No shows yet',''))
  $('event').value=shows.find(s=>s.id===selected)?.id||shows.find(s=>Date.parse(s.starts)>Date.now())?.id||shows.at(-1)?.id||''
