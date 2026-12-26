@@ -308,6 +308,12 @@ export async function handle(req,res){
  for await(const chunk of req){body+=chunk;if(body.length>(['/api/admin/show','/api/admin/event-details'].includes(path)?24000:5000))fail('Request too large',413)}
  res.end(JSON.stringify(await api(path,body?JSON.parse(body):{},req,res)));return
  }
+ // Vercel serves public/ from its CDN, outside the function filesystem.
+ if(env.VERCEL&&(path==='/'||path==='/admin')){
+  const search=new URL(req.url,'http://localhost').search
+  res.writeHead(302,{Location:(path==='/'?'/index.html':'/admin.html')+search})
+  res.end();return
+ }
  if(path==='/')path='/index.html'
  if(path==='/admin')path='/admin.html'
  const type=types[path.split('.').pop()]
