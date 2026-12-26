@@ -1,0 +1,246 @@
+import {mountScanner,stopScanner} from './scanner.js'
+const $=id=>document.getElementById(id)
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+const zone=Intl.DateTimeFormat().resolvedOptions().timeZone
+$('zone').textContent=zone+' · at least 35 minutes from now'
+let shows=[],revision=0
+function signedIn(ok){
+ $('login').hidden=ok
+ $('desk').hidden=$('logout').hidden=!ok
+ if(!ok){
+  revision++;inbox('shows');shows=[];$('editor').close();$('event').replaceChildren();$('details').replaceChildren()
+  $('login').reset();$('create').reset();$('notice').textContent=''
+ }
+}
+async function call(path,body={}){
+ if(!(await fetch('/readyz')).ok)throw Error('Live dashboard temporarily unavailable')
+ const response=await fetch('/api/admin/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const out=await response.json()
+ if(response.status===401)signedIn(false)
+ if(!response.ok)throw Error(out.error)
+ return out
+}
+function notify(text){$('notice').textContent=text}
+async function run(button,action){
+ button.disabled=true;notify('');$('error').textContent=''
+ try{await action()}catch(e){$($('editor').open?'error':'notice').textContent=e.message}
+ finally{button.disabled=false}
+}
+function submit(id,action){
+ const form=$(id)
+ form.onsubmit=e=>{
+  e.preventDefault()
+  run(form.querySelector('button[type=submit],button:not([type])'),()=>action(Object.fromEntries(new FormData(form))))
+ }
+}
+function stamp(s,time){return new Date(time).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'medium',timeStyle:'short'})}
+async function dashboard(selected=$('event').value){
+ const out=await call('dashboard')
+ if(out.live!==true)throw Error('Live dashboard unavailable')
+ shows=out.shows
+ signedIn(true)
+ $('mode').textContent='Live inventory · Times are shown in the show’s time zone.'
+ $('event').replaceChildren(...shows.map(s=>new Option(s.title+' · '+stamp(s,s.starts),s.id)))
+ if(!shows.length)$('event').add(new Option('No shows yet',''))
+ $('event').value=shows.find(s=>s.id===selected)?.id||shows.find(s=>Date.parse(s.starts)>Date.now())?.id||shows.at(-1)?.id||''
+ await details()
+}
+async function details(){
+ stopScanner()
+ const current=++revision
+ const s=shows.find(s=>s.id===$('event').value)
+ if(!s){$('details').innerHTML='<div class="empty">Use New show to publish your first event.</div>';return}
+ const left=s.capacity-s.released
+ const closed=Date.parse(s.starts)<=Date.now()+2100000
+ const totals=[['Capacity',s.capacity],['Released',s.released],['Available',s.remaining],['Sold',s.sold],['Gross sales',money(s.sold*s.cents)]]
+ $('details').innerHTML='<h3>'+esc(s.title)+'</h3><p>'+esc(s.venue)+' · '+esc(stamp(s,s.starts))+' ('+esc(s.zone)+') · '+money(s.cents)+'</p>'+
+ '<div class="metrics">'+totals.map(([label,value])=>'<div>'+label+'<strong>'+value+'</strong></div>').join('')+'</div>'+
+ '<div class="pair"><section class="box"><h3>Release tickets</h3>'+
+ (closed?'<p>Sales closed.</p>':left?'<form id="release"><label>Quantity · '+left+' unreleased<input type="number" name="amount" min="1" max="'+left+'" required></label><button class="btn hot">Release now</button></form>':'<p>All tickets released.</p>')+
+ '</section><section class="box"><h3>Guest check-in</h3><form id="check"><label>Single-use code<input name="code" required autocomplete="off"></label><button class="btn black">Admit once</button></form></section></div>'+
+ '<section class="box"><h3>Bookings</h3><div id="records">Loading…</div></section>'
+ const editButton=document.createElement('button')
+ editButton.className='btn black';editButton.textContent='Edit photos, description & schedule'
+ editButton.onclick=()=>editor(s)
+ $('details').querySelector('.metrics').before(editButton)
+ if($('release'))submit('release',async f=>{
+  const amount=Number(f.amount)
+  await call('release',{id:s.id,expected:s.released,amount})
+  await dashboard(s.id);notify(amount+' released for '+s.title)
+ })
+ mountScanner($('check'),notify)
+ submit('check',async f=>{
+  stopScanner()
+  const o=await call('check',{id:s.id,code:f.code.trim().toLowerCase()})
+  await dashboard(s.id);notify('Admitted · '+o.email)
+ })
+ async function page(offset){
+  const {rows,more}=await call('bookings',{id:s.id,offset})
+  if(revision!==current)return
+  $('records').innerHTML=rows.length?'<div class="scroll"><table><thead><tr><th>Buyer</th><th>Booked</th><th>Status</th><th>Ticket email</th><th>Check-in</th></tr></thead><tbody>'+
+  rows.map(o=>'<tr><td>'+esc(o.email)+'</td><td>'+esc(o.created?stamp(s,o.created):'—')+'</td><td>'+(o.state==='paid'?'<b>Paid</b>':o.state==='held'?'On hold':'Expired')+'</td><td>'+(o.state!=='paid'?'—':o.buyer_sent?'Sent':'Pending')+'</td><td>'+esc(o.used_at?stamp(s,o.used_at):'—')+'</td></tr>').join('')+
+  '</tbody></table></div><div id="pages"></div>':'<p>No bookings for this show yet.</p>'
+  for(const [label,next] of [['Previous',offset-50],['Next',offset+50]]){
+   if(next<0||next>offset&&!more)continue
+   const btn=document.createElement('button');btn.textContent=label;btn.onclick=()=>run(btn,()=>page(next));$('pages').append(btn)
+  }
+ }
+ await page(0)
+}
+$('close').onclick=()=>$('editor').close()
+$('refresh').onclick=()=>run($('refresh'),()=>dashboard())
+$('event').onchange=()=>run($('event'),details)
+$('logout').onclick=()=>run($('logout'),async()=>{await call('logout');signedIn(false)})
+submit('login',async f=>{await call('login',f);$('login').reset();await dashboard()})
+let editing=null,photos=[]
+function thumbnails(){
+ $('thumbs').replaceChildren()
+ photos.forEach((photo,i)=>{
+  const item=document.createElement('div')
+  const img=new Image()
+  img.alt=i?'Photo '+(i+1):'Cover'
+  img.src=photo.url
+  item.append(img)
+  for(const action of ['Cover','Remove']){
+   const btn=document.createElement('button')
+   btn.type='button';btn.textContent=action;btn.disabled=!i&&action==='Cover'
+   btn.onclick=()=>{
+    photos.splice(i,1)
+    if(action==='Cover')photos.unshift(photo)
+    else if(photo.file)URL.revokeObjectURL(photo.url)
+    thumbnails()
+   }
+   item.append(btn)
+  }
+  $('thumbs').append(item)
+ })
+}
+function addLink(){
+ const url=$('imageURL').value.trim()
+ if(!url)return true
+ if(photos.length>=5||!URL.canParse(url)||!url.startsWith('https://')){
+  $('error').textContent='Use HTTPS links and up to five photos.';return false
+ }
+ photos.push({url});$('imageURL').value='';thumbnails();return true
+}
+$('addURL').onclick=addLink
+$('photos').onchange=e=>{
+ const files=Array.from(e.target.files);e.target.value=''
+ if(photos.length+files.length>5||files.some(f=>!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>15*1024*1024)){
+  $('error').textContent='Choose up to five JPEG, PNG or WebP images under 15 MB each.';return
+ }
+ files.forEach(file=>photos.push({file,url:URL.createObjectURL(file)}))
+ thumbnails()
+}
+async function sendPhoto(photo){
+ if(!photo.file)return photo.url
+ if(photo.saved)return photo.saved
+ const bitmap=await createImageBitmap(photo.file)
+ const canvas=document.createElement('canvas')
+ const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height))
+ canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale))
+ const ctx=canvas.getContext('2d')
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height)
+ ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close()
+ const body=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.83))
+ if(!body||body.size>2097152)throw Error('Image too large. Try a smaller photo.')
+ const response=await fetch('/api/admin/image',{method:'POST',body})
+ const result=await response.json()
+ if(!response.ok)throw Error(result.error)
+ photo.saved=result.url
+ return result.url
+}
+function activity(item={}){
+ if($('agenda').children.length>=18)return
+ const row=document.createElement('div')
+ row.className='activity'
+ row.innerHTML='<input type="time" aria-label="Activity time" required><input aria-label="Activity name" placeholder="Doors open, headline act…" maxlength="120" required><button type="button" aria-label="Remove activity">×</button>'
+ row.children[0].value=item.time||''
+ row.children[1].value=item.label||''
+ row.lastChild.onclick=()=>row.remove()
+ $('agenda').append(row)
+}
+$('addTime').onclick=()=>activity()
+function editor(s){
+ editing=s||null
+ $('create').reset()
+ $('error').textContent=''
+ $('core').hidden=$('core').disabled=!!s
+ $('editor').querySelector('h3').textContent=s?'Edit event details':'Publish a show'
+ $('saveEvent').textContent=s?'Save changes':'Publish show ↗'
+ $('agendaNote').textContent=(s?s.title+' · '+stamp(s,s.starts)+' · '+s.zone:zone)+' · Activities use the show date and are sorted by time.'
+ $('create').elements.description.value=s?.info?.description||''
+ photos=(s?.info?.images|| (s?.poster?[s.poster]:[])).map(url=>({url}))
+ thumbnails()
+ $('agenda').replaceChildren()
+ s?.info?.schedule?.forEach(activity)
+ $('editor').showModal();$('editor').scrollTop=0
+}
+$('editor').onclose=()=>{for(const p of photos)if(p.file)URL.revokeObjectURL(p.url)}
+$('new').onclick=()=>editor()
+submit('create',async f=>{
+ if(!addLink())return
+ const schedule=Array.from($('agenda').children,row=>({time:row.children[0].value,label:row.children[1].value.trim()}))
+ const payload={description:f.description,schedule,images:[]}
+ const target=editing
+ if(target)payload.id=target.id
+ else Object.assign(payload,{title:f.title.trim(),venue:f.venue.trim(),zone,starts:new Date(f.starts).toISOString(),capacity:Number(f.capacity),released:Number(f.released),cents:Math.round(Number(f.price)*100)})
+ const pending=[...photos]
+ for(const p of pending)payload.images.push(await sendPhoto(p))
+ if(!$('editor').open||target!==editing)return
+ const {id}=await call(target?'event-details':'show',payload)
+ $('editor').close()
+ await inbox('shows');await dashboard(id);notify((target?'Updated · ':'Published · ')+(target?.title||f.title))
+})
+
+dashboard().catch(e=>{signedIn(false);if(e.message!=='Sign in to manage shows.')notify(e.message)})
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+
+let inboxVersion=0
+const captions={name:'Full name',email:'Email',phone:'Phone',city:'City',date:'Preferred date',time:'Venue local time',occasion:'Occasion',guests:'Guests',venue:'Venue',budget:'Budget (USD)',performance:'Performance',experience:'Experience',profile:'Social link',notes:'Notes'}
+async function inbox(kind,offset=0){
+ stopScanner()
+ const version=++inboxVersion
+ const area=$('inbox')
+ $('showDesk').hidden=kind!=='shows'
+ area.hidden=kind==='shows'
+ area.replaceChildren()
+ for(const btn of $('sections').children)btn.setAttribute('aria-pressed',String(btn.dataset.kind===kind))
+ if(kind==='shows')return
+ const heading=document.createElement('div')
+ heading.className='heading'
+ heading.innerHTML='<h3>'+(kind==='mic'?'Open mic registrations':'Private event requests')+'</h3><button class="btn black">Refresh</button>'
+ const refresh=heading.querySelector('button')
+ refresh.onclick=()=>run(refresh,()=>inbox(kind))
+ area.append(heading)
+ const {rows,more}=await call('requests',{kind,offset})
+ if(version!==inboxVersion)return
+ if(!rows.length)area.insertAdjacentHTML('beforeend','<p>No requests yet.</p>')
+ for(const row of rows){
+  const d=row.details,card=document.createElement('details')
+  card.className='box request'
+  card.innerHTML='<summary><strong>'+esc(d.name)+'</strong><span>'+esc(d.performance||d.occasion)+' · '+esc(d.city)+' · '+esc(d.date||'Next available')+'</span><b>'+esc(row.status)+'</b></summary>'+
+  '<p>Received '+esc(new Date(row.created).toLocaleString())+'<br>Reference '+esc(row.id)+'</p><dl>'+
+  Object.entries(captions).filter(([k])=>d[k]).map(([k,title])=>'<dt>'+title+'</dt><dd>'+esc(d[k])+'</dd>').join('')+
+  '</dl><form><label>Request status<select>'+['New','Contacted','Confirmed','Declined'].map(v=>'<option '+(row.status===v?'selected':'')+'>'+v+'</option>').join('')+'</select></label><button class="btn hot">Update status</button></form><p role="status"></p>'
+  card.querySelector('form').onsubmit=e=>{
+   e.preventDefault()
+   const status=card.querySelector('select').value
+   run(card.querySelector('button'),async()=>{
+    await call('request-status',{id:row.id,status})
+    card.querySelector('b').textContent=status
+    card.lastChild.textContent='Saved. Contact the guest directly to let them know.'
+   })
+  }
+  area.append(card)
+ }
+ for(const [label,next] of [['Previous',offset-20],['Next',offset+20]]){
+  if(next<0||next>offset&&!more)continue
+  const button=document.createElement('button')
+  button.textContent=label;button.className='btn black'
+  button.onclick=()=>run(button,()=>inbox(kind,next))
+  area.append(button)
+ }
+}
+for(const button of $('sections').children)button.onclick=()=>run(button,()=>inbox(button.dataset.kind))

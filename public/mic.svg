@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 600">
+<defs>
+<linearGradient id="steel"><stop stop-color="#141313"/><stop offset=".07" stop-color="#97938b"/><stop offset=".13" stop-color="#fffdf1"/><stop offset=".27" stop-color="#c8c5b9"/><stop offset=".46" stop-color="#fffef4"/><stop offset=".74" stop-color="#9e9b92"/><stop offset=".83" stop-color="#413f39"/><stop offset=".93" stop-color="#c0bcb1"/><stop offset="1" stop-color="#131313"/></linearGradient>
+<linearGradient id="face" x2=".85" y2=".55"><stop stop-color="#fffef2"/><stop offset=".25" stop-color="#f9f5e8"/><stop offset=".65" stop-color="#c0beb6"/><stop offset="1" stop-color="#5a5851"/></linearGradient>
+<pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse"><circle r="1.25" cx="2" cy="2" fill="#141310"/></pattern>
+<pattern id="mesh" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#12110f"/><circle cx="2" cy="2" r=".8" fill="#716f67"/></pattern>
+<path id="spark" d="M0 -40Q5 -4 32 0Q4 4 0 40Q-5 5 -32 0Q-5 -5 0 -40"/>
+<g id="slot" stroke-width="3"><path fill="url(#mesh)" d="M-111 0q-2 -9 9 -10h76v21h-76q-9 0 -9 -11M-4 -10h79q28 0 36 -10v21q-6 10 -36 10H-4Z"/><path stroke="#fffdf1" fill="none" d="M-104 13h78m22 0h80q27 0 33 -9"/></g>
+</defs>
+<circle cx="327" cy="291" r="233" fill="#ff542e"/>
+<path d="M96 300a231 231 0 0 0 460 0Q439 616 96 300" fill="url(#dots)" opacity=".7"/>
+<g fill="#161411"><use href="#spark" x="534" y="123"/><use href="#spark" transform="translate(570 81) scale(.45)"/><use href="#spark" transform="translate(107 384) scale(.8)"/>
+<path d="M164 167L70 111l-10 24 99 41zm-2 32L32 190l3 24 126 -6zm405 84 56 -29 6 20 -60 15zm-7 20 62 12 -8 17 -56 -22Z"/>
+</g>
+<g stroke="#151411" fill="none" stroke-width="12" stroke-linecap="round"><path d="M235 492C197 624 497 569 533 465C565 373 406 431 462 510C489 552 571 555 611 531"/></g>
+<g transform="translate(343 218) rotate(19)" stroke="#141310" stroke-width="6" stroke-linejoin="round">
+<rect x="-27" y="161" width="54" height="125" rx="13" fill="url(#steel)"/>
+<path d="M-32 177h64v44h-64zm13 107H19v23h-38z" fill="url(#steel)"/>
+<path d="M-121 23v86q0 56 56 56H64q56 0 56 -56V23" fill="none" stroke-width="33"/>
+<path d="M-122 23v86q0 56 56 56H64q56 0 56 -56V23" fill="none" stroke="#ada99e" stroke-width="19"/>
+<path d="M-127 23v86q0 61 61 61H64q60 0 60 -61V23" fill="none" stroke="#faf8eb" stroke-width="5"/>
+<rect x="-123" y="-155" width="247" height="289" rx="68" fill="url(#steel)"/>
+<rect x="-120" y="-152" width="216" height="283" rx="60" fill="url(#face)" stroke-width="3"/>
+<rect x="-120" y="-152" width="216" height="283" rx="60" fill="url(#dots)" opacity=".27" stroke="none"/>
+<g fill="url(#mesh)" stroke-width="3">
+<rect x="-89" y="-138" width="13" height="46" rx="6"/><rect x="-89" y="86" width="13" height="29" rx="6"/><rect x="-66" y="-140" width="13" height="46" rx="6"/><rect x="-66" y="86" width="13" height="32" rx="6"/><rect x="-43" y="-142" width="13" height="46" rx="6"/><rect x="-43" y="86" width="13" height="35" rx="6"/><rect x="-20" y="-144" width="13" height="46" rx="6"/><rect x="-20" y="86" width="13" height="38" rx="6"/><rect x="3" y="-142" width="13" height="46" rx="6"/><rect x="3" y="86" width="13" height="35" rx="6"/><rect x="26" y="-140" width="13" height="46" rx="6"/><rect x="26" y="86" width="13" height="32" rx="6"/><rect x="49" y="-138" width="13" height="46" rx="6"/><rect x="49" y="86" width="13" height="29" rx="6"/>
+</g>
+<use href="#slot" y="-76"/><use href="#slot" y="-47"/><use href="#slot" y="-18"/><use href="#slot" y="11"/><use href="#slot" y="40"/><use href="#slot" y="69"/>
+<rect x="-26" y="-89" width="22" height="172" rx="9" fill="url(#steel)" stroke-width="3"/>
+<rect x="-44" y="-36" width="58" height="58" rx="14" fill="#161513" stroke="#f8f4e7" stroke-width="3"/>
+<use href="#spark" transform="translate(-15 -7) scale(.55)" stroke="none" fill="#ff542e"/>
+<g fill="url(#steel)"><rect x="-145" y="8" width="28" height="45" rx="8"/><rect x="116" y="8" width="32" height="45" rx="9"/><circle cx="130" cy="31" r="17"/><path d="M124 30h13"/></g></g>
+<use href="#spark" transform="translate(440 348) scale(.82)" fill="#fff5dc"/>
+<path fill="#161411" d="M197 62l-44 -49 -19 15 50 42 -41 -10 57 44 -23 -34Z"/>
+</svg>

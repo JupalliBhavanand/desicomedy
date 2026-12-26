@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Box office | Desi Comedy Live</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css?v=6"><script type="module" src="/admin.js?v=6"></script></head>
+<body><header><div class="wrap bar"><a href="/" class="brand">DESI COMEDY <b>LIVE!</b></a><a href="/">View website ↗</a><button id="logout" hidden>Sign out</button></div></header>
+<main class="wrap">
+<p role="status" id="notice"></p>
+<form id="login" method="post" hidden>
+<div class="eyebrow"><i></i> Box office</div><h2>Admin sign in<span>.</span></h2>
+<label>Email<input type="email" name="email" required autocomplete="username"></label>
+<label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+<button class="btn hot">Sign in ↗</button></form>
+<section id="desk" hidden>
+<div class="heading"><h2>Box office<span>.</span></h2><button id="new" class="btn hot">+ New show</button></div>
+<p id="mode"></p>
+<div id="sections"><button data-kind="shows" aria-pressed="true">Show bookings</button><button data-kind="mic">Open mic</button><button data-kind="private">Private events</button></div><section id="inbox" hidden></section><div id="showDesk"><div class="toolbar"><select id="event" aria-label="Choose a show"></select><button id="refresh" class="btn black">Refresh</button></div>
+<div id="details"></div></div>
+</section></main>
+<dialog id="editor"><button id="close" aria-label="Close">×</button>
+<h3>Publish a show</h3>
+<form id="create"><fieldset id="core">
+<label>Show title<input name="title" required maxlength="150"></label>
+<label>Venue and full address<input name="venue" required maxlength="190"></label>
+<label>Start time <small id="zone"></small><input type="datetime-local" name="starts" required></label>
+<div class="pair"><label>Capacity<input name="capacity" required type="number" min="1" max="100000"></label>
+<label>Tickets on sale now<input name="released" required type="number" min="0" value="0"></label></div>
+<small>Enter 0 to list the show before tickets go on sale. You can release more later.</small>
+<label>Price per ticket (USD)<input name="price" type="number" step=".01" min=".50" max="999999.99" required></label>
+</fieldset>
+<label>Event description<textarea name="description" maxlength="3000" rows="5" placeholder="Lineup, language, age limits and what to expect"></textarea></label>
+<fieldset><legend>Event photos</legend>
+<small>First photo is the cover. Add up to five images. Uploads are public.</small>
+<label>Upload photos<input id="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+<div class="urlRow"><input type="url" id="imageURL" aria-label="Image URL" placeholder="https://…" maxlength="1500"><button class="btn black" type="button" id="addURL">Add link</button></div>
+<div id="thumbs"></div></fieldset>
+<fieldset><legend>Schedule</legend><small id="agendaNote">Use local times on the show date. Entries are sorted by time.</small>
+<div id="agenda"></div><button class="btn black" type="button" id="addTime">+ Add activity</button></fieldset>
+<p id="error" role="alert"></p>
+<button id="saveEvent" type="submit" class="btn hot">Publish show ↗</button></form></dialog></body></html>
