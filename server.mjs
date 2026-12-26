@@ -3,14 +3,22 @@ import {isIP} from 'node:net'
 import {eventDetails,upload,verifyEvent} from './event-details.mjs'
 import {createServer} from 'node:http'
 import {requests} from './requests.mjs'
-import {randomUUID,randomInt,timingSafeEqual,createHash} from 'node:crypto'
+import {randomUUID,randomInt,timingSafeEqual,createHash,createHmac} from 'node:crypto'
 import {readFileSync} from 'node:fs'
-import {issues} from './readiness.mjs'
+import {issues,services} from './readiness.mjs'
 const env=process.env,port=Number(env.PORT||4141),root=env.SITE_URL
 const local=process.argv.includes('--local')
 const ready=!local&&!issues.length
 if(local)console.log('Local mode serves public pages only. Transactions disabled.')
-const sessions=new Map()
+const calendarReady=!local&&services.calendar
+const requestsReady=!local&&services.requests
+const adminReady=!local&&services.admin
+// Sign sessions across Vercel instances. Credential rotation invalidates old cookies.
+function signSession(payload){
+ return createHmac('sha256',env.SUPABASE_SECRET)
+  .update(JSON.stringify(['dcl-admin-v1',root,env.ADMIN_EMAIL,env.ADMIN_PASSWORD,payload]))
+  .digest('base64url')
+}
 const cookieName='__Host-dcl'
 const digest=v=>createHash('sha256').update(v).digest()
 function fail(message,status=400){throw Object.assign(Error(message),{status})}
@@ -21,14 +29,14 @@ function authenticate(path,b,req,res){
   limit('login:'+clientAddress(req),12)
   const pass=timingSafeEqual(digest(String(b.password||'')),digest(env.ADMIN_PASSWORD))
   if(!pass||String(b.email).trim().toLowerCase()!==env.ADMIN_EMAIL.toLowerCase())fail('Incorrect email or password.',401)
-  sessions.delete(token)
-  const id=randomUUID()
-  sessions.set(id,{until:Date.now()+28800000})
-  cookie(id,28800)
+  const id=(Date.now()+28800000)+'.'+randomUUID()
+  cookie(id+'.'+signSession(id),28800)
   return {ok:true}
  }
- if(path==='/api/admin/logout'){sessions.delete(token);cookie('',0);return {ok:true}}
- if(!(sessions.get(token)?.until>Date.now()))fail('Sign in to manage shows.',401)
+ if(path==='/api/admin/logout'){cookie('',0);return {ok:true}}
+ const [expiry,id,signature,extra]=(token||'').split('.')
+ if(!signature||extra!==undefined||!(Number(expiry)>Date.now())||
+    !timingSafeEqual(digest(signature),digest(signSession(expiry+'.'+id))))fail('Sign in to manage shows.',401)
 }
 async function request(url,headers,body,method=body?'POST':'GET'){
  const response=await fetch(url,{headers,method,redirect:'error',body,signal:AbortSignal.timeout(12000)})
@@ -128,6 +136,7 @@ async function reserve(s,email){
 
 }
 function clientAddress(req){
+ if(env.VERCEL&&isIP(req.headers['x-vercel-forwarded-for']))return req.headers['x-vercel-forwarded-for']
  const peer=req.socket.remoteAddress
  const forwarded=req.headers['x-real-ip']
  return env.TRUSTED_PROXY_IP&&peer===env.TRUSTED_PROXY_IP&&typeof forwarded==='string'&&isIP(forwarded)?forwarded:peer
@@ -142,9 +151,9 @@ function limit(key,max){
  if(!v||v.until<Date.now())limits.set(key,v={until:Date.now()+60000,count:0})
  if(++v.count>max)fail('Please wait a minute before trying again.',429)
 }
-setInterval(()=>{for(const map of [limits,challenges,sessions])for(const [k,v] of map)if(v.until<Date.now())map.delete(k)},60000).unref()
+setInterval(()=>{for(const map of [limits,challenges])for(const [k,v] of map)if(v.until<Date.now())map.delete(k)},60000).unref()
 async function api(path,b,req,res){
- if(path==='/api/shows'&&req.method==='GET')return {live:true,shows:await calendar()}
+ if(path==='/api/shows'&&req.method==='GET')return {live:ready,calendar:calendarReady,requests:requestsReady,shows:calendarReady?await calendar():[]}
  if(req.method!=='POST'||req.headers['content-type']!=='application/json')fail('POST JSON required')
  const ip=clientAddress(req)
  if(path==='/api/admin/login')await throttle('signin:'+ip,8)
@@ -160,7 +169,7 @@ async function api(path,b,req,res){
  if(result)return result
  if(path==='/api/admin/requests')return requests('list',b,requestContext)
  if(path==='/api/admin/request-status')return requests('status',b,requestContext)
- if(path==='/api/admin/dashboard')return {live:true,shows:await calendar(true)}
+ if(path==='/api/admin/dashboard')return {live:true,checkout:ready,shows:await calendar(true)}
  if(path==='/api/admin/bookings'){
   checkId(b.id)
   const offset=b.offset??0
@@ -271,8 +280,17 @@ export async function handle(req,res){
  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' https: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
  try{
  let path=new URL(req.url,'http://localhost').pathname
- if(path==='/readyz'){res.statusCode=ready?200:503;res.end(JSON.stringify({ready}));return}
- if(path.startsWith('/api/')&&(!ready||req.headers.host!==new URL(root).host))fail('Ticket sales and requests are temporarily unavailable.',503)
+ if(path==='/readyz'){res.statusCode=ready?200:503;res.end(JSON.stringify({ready,admin:adminReady,calendar:calendarReady,requests:requestsReady}));return}
+ if(path.startsWith('/api/')){
+  if(local||!URL.canParse(root)||req.headers.host!==new URL(root).host)fail('Check the configured site address.',503)
+  if(path.startsWith('/api/admin/')){
+   if(!adminReady)fail('Admin sign-in requires valid credentials and a connected event database.',503)
+  }else if(path==='/api/requests'){
+   if(!requestsReady)fail('Event requests are temporarily unavailable.',503)
+  }else if(path==='/api/shows'){
+   if(!calendarReady&&!requestsReady)fail('Event services are unavailable.',503)
+  }else if(!ready)fail('Ticket checkout is temporarily unavailable.',503)
+ }
  const ip=clientAddress(req)
  if(path.startsWith('/api/')&&path!=='/api/stripe/webhook')limit('api:'+ip,240)
  if(path==='/api/admin/image')limit('img:'+ip,25)
