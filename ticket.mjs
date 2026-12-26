@@ -3,9 +3,12 @@ import {PDFDocument,rgb} from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import {readFileSync} from 'node:fs'
 import QRCode from 'qrcode'
-const fonts=[]
-for(const name of ['anton/files/anton-latin-400-normal','dm-sans/files/dm-sans-latin-700-normal']){
- fonts.push(Buffer.from(await woff.decompress(readFileSync('node_modules/@fontsource/'+name+'.woff2'))))
+// Literal URLs let Vercel trace both assets. Only PDF requests need them.
+let fonts
+async function loadFonts(){
+ const head=readFileSync(new URL('./node_modules/@fontsource/anton/files/anton-latin-400-normal.woff2',import.meta.url))
+ const body=readFileSync(new URL('./node_modules/@fontsource/dm-sans/files/dm-sans-latin-700-normal.woff2',import.meta.url))
+ return [Buffer.from(await woff.decompress(head)),Buffer.from(await woff.decompress(body))]
 }
 const ink=rgb(.085,.08,.075),paper=rgb(.992,.968,.917),muted=rgb(.36,.32,.29)
 const accents=[rgb(1,.74,.18),rgb(1,.43,.29),rgb(.72,.88,.54),rgb(.95,.64,.76)]
@@ -15,7 +18,8 @@ export async function ticket(o,s){
  const pdf=await PDFDocument.create({updateMetadata:false})
  pdf.setTitle(s.title+' | Desi Comedy Live')
  pdf.registerFontkit(fontkit)
- const [head,body]=await Promise.all(fonts.map(f=>pdf.embedFont(f,{subset:false})))
+ fonts??=loadFonts().catch(error=>{fonts=undefined;throw error})
+ const [head,body]=await Promise.all((await fonts).map(f=>pdf.embedFont(f,{subset:false})))
  const page=pdf.addPage([420,688])
  const accent=accents[Array.from(s.title).reduce((v,c)=>v+c.codePointAt(0),0)%4]
  const rect=(x,y,width,height,color)=>page.drawRectangle({x,y,width,height,color})
