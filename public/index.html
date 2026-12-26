@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Desi Comedy Live • Stand-up & Open Mics</title>
-<meta name="description" content="Explore Desi Comedy Live shows, meet the comics, book a private event or take the mic.">
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/shows.css?v=6"><script type="module" src="/app.js?v=6"></script></head>
+<meta name="description" content="Explore Desi Comedy Live shows, meet the photos, book a private event or take the mic.">
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/shows.css?v=10"><script type="module" src="/app.js?v=10"></script></head>
 <body>
 <header><div class="wrap bar">
 <a class="brand" href="/" aria-label="Desi Comedy Live home"><svg viewBox="0 0 60 60" aria-hidden="true"><g transform="rotate(-12 30 30)" stroke="currentColor" stroke-width="4" fill="#ff542e"><circle cx="30" cy="30" r="26"/><path d="M14 24q5-10 11 0m9 0q5-10 11 0" fill="none"/><path d="M13 31q17 5 34 0Q31 63 13 31" fill="currentColor"/></g></svg><span>DESI COMEDY<br><b>LIVE!</b></span></a>
-<nav id="nav"><a href="#shows">Shows</a><a href="#talent">Comedians</a><a href="#mic">Open Mic</a><a href="#about">About</a><a href="#private">Private Events</a></nav>
+<nav id="nav"><a href="#shows">Shows</a><a href="#talent">Gallery</a><a href="#mic">Open Mic</a><a href="#about">About</a><a href="#private">Private Events</a></nav>
 <a class="btn black" href="#shows"><svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4zM15 5v3m0 2v4m0 2v3"/></svg>Get Tickets</a><button id="menu" aria-label="Toggle menu" aria-expanded="false">☰</button>
 </div></header>
 <main><div id="salesStatus" role="status" hidden>Ticket sales and event requests are temporarily unavailable.</div>
@@ -17,7 +17,7 @@
 <div class="tape"><div id="ticker"></div></div>
 <section class="wrap block" id="shows"><div class="heading"><h2>Upcoming Shows<span>.</span></h2><select id="filter" aria-label="Filter by location"><option value="">All locations</option></select></div>
 <div id="showsList" aria-live="polite">Loading shows…</div></section>
-<section id="talent" class="dark"><div class="wrap block"><div class="heading"><h2>Meet the Talent<span>.</span></h2><div class="arrows"><button id="prev" aria-label="Previous comics">←</button> <button id="next" aria-label="Next comics">→</button></div></div><div id="artists"></div></div></section>
+<section id="talent" class="dark"><div class="wrap block"><div class="heading"><h2>Live on Stage<span>.</span></h2><div class="arrows"><button id="prev" aria-label="Previous photos">←</button> <button id="next" aria-label="Next photos">→</button></div></div><div id="artists" tabindex="0" aria-label="Comedy nights photo gallery"></div><details id="roster"><summary>Meet the talent</summary><div id="names"></div></details></div></section>
 <section id="about" class="wrap block split"><div><div class="eyebrow">About Desi Comedy Live!</div><h2>Real, Unfiltered<br>Comedy<span>.</span></h2><p>At DesiComedyLive, we don’t just produce comedy shows—we create laughter experiences.</p>
 <p>Every Desi Comedy LIVE show is curated with one goal: Aapki Hansi! (Your smile)</p>
 <details><summary>Live Comedy That Feels Real</summary><p>No edited clips. No scripted TV jokes. Every show is performed live, where comedians react to the room and the audience becomes part of the experience.</p></details>

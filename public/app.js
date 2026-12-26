@@ -1,13 +1,13 @@
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-let shows=[],available=false,checkout=false,assets=[]
+let shows=[],available=false,checkout=false
 async function api(path,body){
  if(path==='book'&&!checkout)throw Error('Checkout is paused.')
  const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
- const out=await r.json()
+ const out=await r.json().catch(()=>({error:'Could not reach the box office. Please retry or call +1 408-375-5746.'}))
  if(path==='shows'){
   available=r.ok&&out.requests===true
-  if(checkout!==out.live)shows=[]
+  if(checkout!==out.live){shows=[];$('showsList').replaceChildren()}
   checkout=r.ok&&out.live===true
   $('salesStatus').hidden=available&&(checkout||!out.shows?.some(s=>s.released>0&&!closed(s)))
   $('salesStatus').textContent=available?'Ticket checkout is paused. Open mic and private event requests are open.':checkout?'Event requests are temporarily unavailable.':'Ticket sales and event requests are temporarily unavailable.'
@@ -16,7 +16,7 @@ async function api(path,body){
    throw Error('Sales unavailable')
   }
  }
- if(!r.ok)throw Error(out.error)
+ if(!r.ok)throw Error(out.error||'Unable to submit. Please try again.')
  return out
 }
 function panel(html){
@@ -32,29 +32,75 @@ $('nav').onclick=()=>{$('nav').classList.remove('open');$('menu').setAttribute('
 $('ticker').innerHTML='<span>'+['Stand-up Comedy','Open Mic','Private Events','Bollywood Bingo','Comedy & DJ Nights','Live Shows'].map(x=>'<b>✳</b>'+x).join('')+'</span>'
 $('ticker').innerHTML=$('ticker').innerHTML.repeat(4)
 $('ticker').setAttribute('aria-hidden','true')
-function photo(a){
- const box=document.createElement('div'),image=new Image()
- box.className='photo'
- image.alt=a.name;image.loading='lazy'
- image.onerror=()=>{image.remove()}
- image.src=a.local||a.url
- box.append(image)
- return box
+const scenes=[
+ [27,'In the spotlight'],[9,'At the mic'],[33,'Bollywood Bingo'],[16,'A full house'],
+ [31,'On stage'],[5,'After the show'],[17,'Live stand-up'],[32,'A night out'],
+ [43,'Stand-up set'],[7,'The welcome crew'],[35,'In the audience'],[19,'Up close'],
+ [2,'Backstage'],[34,'Solo set'],[8,'Celebrations'],[4,'Between shows'],
+ [14,'At the premiere'],[18,'Under the lights'],[25,'Together after the show'],[13,'Before doors open']
+]
+function photo([n,label]){
+ const box=document.createElement('div'),img=new Image()
+ box.className='photo';img.alt=label;img.loading='lazy';img.draggable=false
+ img.src='/live-'+n+'.jpg';box.append(img);return box
 }
-async function lineup(){
- assets=await (await fetch('/assets.json')).json()
- assets.slice(0,20).forEach(a=>{
- const btn=document.createElement('button')
- btn.className='artist';btn.append(photo(a),a.name+' ↗')
- btn.onclick=()=>{
- panel('<h3>'+esc(a.name)+'</h3><p>'+esc(a.bio||a.summary)+'</p><a class="btn black" href="#shows">Explore Shows ↗</a>')
- $('panel').prepend(photo(a));$('panel').querySelector('a').onclick=()=>$('modal').close()
- }
- $('artists').append(btn)
+function swipe(el,move,native=false){
+ let start=null,dragged=false
+ el.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0)return
+  dragged=false
+  if(native&&e.pointerType!=='mouse')return
+  start={x:e.clientX,y:e.clientY,id:e.pointerId,scroll:el.scrollLeft}
  })
- for(const a of assets.slice(-4))$('gallery').append(photo(a))
+ el.addEventListener('pointermove',e=>{
+  if(start?.id!==e.pointerId)return
+  const dx=e.clientX-start.x
+  if(!dragged&&Math.abs(dx)>9&&Math.abs(dx)>Math.abs(e.clientY-start.y)){
+   dragged=true;el.setPointerCapture(e.pointerId);el.classList.add('dragging')
+  }
+  if(dragged&&native)el.scrollLeft=start.scroll-dx
+ })
+ el.addEventListener('pointerup',e=>{
+  if(start?.id!==e.pointerId)return
+  const dx=e.clientX-start.x,old=start.scroll
+  start=null;el.classList.remove('dragging')
+  if(dragged&&Math.abs(dx)>32){
+   if(native){
+    const step=el.firstElementChild.offsetWidth+22
+    el.scrollTo({left:old-Math.sign(dx)*step*Math.max(1,Math.round(Math.abs(dx)/step)),behavior:'smooth'})
+   }else move(dx<0?1:-1)
+  }
+ })
+ el.addEventListener('pointercancel',()=>{start=null;el.classList.remove('dragging')})
+ el.addEventListener('click',e=>{if(dragged&&e.detail){e.preventDefault();e.stopPropagation();dragged=false}},true)
+ el.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();move(e.key==='ArrowRight'?1:-1)}})
 }
-lineup()
+function fullPhoto(index){
+ const [n,label]=scenes[index]
+ panel('<img class="fullPhoto" src="/live-'+n+'.jpg" alt="'+label+'"><div class="pager"><button aria-label="Previous image">←</button><b>'+label+'</b><button aria-label="Next image">→</button></div>')
+ const change=dir=>fullPhoto((index+dir+scenes.length)%scenes.length)
+ const controls=$('panel').querySelectorAll('button')
+ controls[0].onclick=()=>change(-1);controls[1].onclick=()=>change(1)
+ swipe($('panel').firstChild,change)
+}
+scenes.forEach((scene,i)=>{
+ const btn=document.createElement('button')
+ btn.className='artist';btn.append(photo(scene),scene[1]+' ↗')
+ btn.onclick=()=>fullPhoto(i)
+ $('artists').append(btn)
+})
+for(const i of [5,4,7,9]){
+ const btn=document.createElement('button')
+ btn.append(photo(scenes[i]));btn.onclick=()=>fullPhoto(i);$('gallery').append(btn)
+}
+swipe($('artists'),d=>$(d===1?'next':'prev').click(),true)
+fetch('/assets.json').then(r=>r.json()).then(list=>{
+ for(const a of list.slice(0,20)){
+  const btn=document.createElement('button');btn.textContent=a.name+' ↗'
+  btn.onclick=()=>panel('<h3>'+esc(a.name)+'</h3><p>'+esc(a.bio||a.summary)+'</p>')
+  $('names').append(btn)
+ }
+}).catch(()=>{$('roster').hidden=true})
 for(const [id,dir] of [['next',1],['prev',-1]])$(id).onclick=()=>{
  const a=$('artists')
  if(dir===1&&a.scrollLeft+a.clientWidth>=a.scrollWidth-3)a.scrollLeft=0
@@ -68,20 +114,20 @@ const closed=s=>Date.parse(s.starts)<=Date.now()+2100000
 function ticket(s,featured){
  const row=document.createElement('article')
  row.className='ticket'
- const label=closed(s)?'Sales closed':!s.released?'Coming soon':!checkout?'Checkout paused':!s.remaining?(s.released<s.capacity?'More to come':s.sold<s.released?'All held':'Sold out'):''
- const flag=featured?'★ Featured show':label|| (s.remaining<=10?s.remaining+' left in this release':'On sale now')
+ const label=closed(s)?'Sales closed':!s.released?'Coming soon':!s.remaining?(s.released<s.capacity?'More to come':s.sold<s.released?'All held':'Sold out'):''
+ const flag=!checkout&&!label?'General admission':featured?'★ Featured show':label|| (s.remaining<=10?s.remaining+' left in this release':'On sale now')
  const time='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>'
  const pin='<svg viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 0 1 16 0q0 5-8 13Z"/><circle cx="12" cy="9" r="3"/></svg>'
  row.innerHTML='<div class="stage"><time>'+date(s,{month:'short'})+'<b>'+date(s,{day:'2-digit'})+'</b></time><span class="flag">'+flag+'</span><h3>'+esc(s.title)+'</h3></div>'+
  '<div class="lines"><div>'+time+esc(when(s))+'</div><div>'+pin+esc(s.venue)+'</div></div>'+
- '<div class="stub"><div><strong>'+price(s)+'</strong><small>General admission</small></div><button class="btn hot" '+(label?'disabled':'')+'>'+(label||'Book now ↗')+'</button></div>'
- if(s.poster){
-  const img=new Image()
-  img.alt='';img.loading=featured?'eager':'lazy';img.onerror=()=>img.remove();img.src=s.poster
-  row.firstChild.prepend(img)
- }
+ '<div class="stub"><div><strong>'+price(s)+'</strong><small>General admission</small></div><button class="btn hot" '+(label?'disabled':'')+'>'+(label||(checkout?'Buy ticket ↗':'Ticket options ↗'))+'</button></div>'
+ const img=new Image()
+ img.alt='';img.loading=featured?'eager':'lazy';img.draggable=false
+ img.onerror=()=>{img.onerror=null;img.src='/live-33.jpg'}
+ img.src=s.poster||s.info?.images?.[0]||'/live-33.jpg'
+ row.firstChild.prepend(img)
  row.querySelector('button').onclick=()=>book(s)
- if(checkout&&!closed(s)&&!s.remaining&&s.sold<s.released){
+ if(!closed(s)&&!s.remaining&&s.sold<s.released){
   const resume=row.querySelector('button')
   resume.disabled=false;resume.textContent='Resume checkout'
  }
@@ -98,20 +144,40 @@ function ticket(s,featured){
  lines.append(more)
  return row
 }
+let featureIndex=0
+function renderFeature(list){
+ const wrap=$('spotlight')
+ wrap.replaceChildren()
+ if(!list.length)return
+ const frames=list.flatMap(s=>[...new Set([s.poster,...(s.info?.images||[]),'/live-33.jpg','/live-13.jpg'].filter(Boolean))].map(url=>[s,url]))
+ const draw=dir=>{
+  featureIndex=(featureIndex+dir+frames.length)%frames.length
+  const [s,url]=frames[featureIndex]
+  const card=ticket(s,true)
+  card.querySelector('img').src=url
+  const controls=document.createElement('div')
+  controls.className='pager slideControls'
+  controls.innerHTML='<button aria-label="Previous slide">←</button><span aria-live="polite">'+(featureIndex+1)+' / '+frames.length+'</span><button aria-label="Next slide">→</button>'
+  controls.firstChild.onclick=()=>draw(-1);controls.lastChild.onclick=()=>draw(1)
+  card.querySelector('.stage').append(controls)
+  swipe(card,draw)
+  wrap.replaceChildren(card)
+ }
+ draw(0)
+}
 function render(){
  const list=$('showsList')
  list.replaceChildren()
  const filtered=shows.filter(s=>!$('filter').value||s.venue===$('filter').value)
- const main=filtered.find(s=>!closed(s)&&s.remaining>0)||filtered[0]
- $('spotlight').replaceChildren(...(main?[ticket(main,true)]:[]))
+ renderFeature(filtered)
  if(!filtered.length)list.innerHTML='<div class="empty">No upcoming shows yet. <a href="#mic">Interested in performing?</a></div>'
  for(const s of filtered)list.append(ticket(s,false))
 }
-$('filter').onchange=render
+$('filter').onchange=()=>{featureIndex=0;render()}
 async function refresh(){
  const out=await api('shows')
  const before=$('filter').value
- if(shows.length&&JSON.stringify(shows)===JSON.stringify(out.shows)&&shows.every(s=>Math.abs(Date.parse(s.starts)-Date.now()-2100000)>60000))return; shows=out.shows
+ if($('showsList').children.length&&JSON.stringify(shows)===JSON.stringify(out.shows)&&shows.every(s=>Math.abs(Date.parse(s.starts)-Date.now()-2100000)>60000))return; shows=out.shows
  $('filter').replaceChildren(new Option('All locations',''))
  for(const v of new Set(shows.map(s=>s.venue)))$('filter').add(new Option(v,v,false,v===before))
  render()
@@ -136,18 +202,11 @@ function showInfo(s){
  (schedule.length?'<h4>Show schedule</h4><ol class="timeline">'+schedule.map(({time,label})=>'<li><time>'+clock(time)+'</time><span>'+esc(label)+'</span></li>').join('')+'</ol>':'')
 }
 function eventPage(s,disabled){
- panel('<h3>'+esc(s.title)+'</h3><p>'+esc(when(s))+'<br>'+esc(s.venue)+'</p>'+showInfo(s)+'<button id="eventBook" class="btn hot" '+(disabled?'disabled':'')+'>'+(disabled||'Book now · '+price(s))+'</button>')
+ panel('<h3>'+esc(s.title)+'</h3><p>'+esc(when(s))+'<br>'+esc(s.venue)+'</p>'+showInfo(s)+'<button id="eventBook" class="btn hot" '+(disabled?'disabled':'')+'>'+(disabled||(checkout?'Buy ticket · ':'Ticket options · ')+price(s))+'</button>')
  $('eventBook').onclick=()=>book(s)
 }
-function book(s,email=''){
- panel('<h3>'+esc(s.title)+'</h3><p>'+esc(when(s))+'<br>'+esc(s.venue)+'</p>'+(email?'':showInfo(s))+'<strong>1 × General admission · '+price(s)+'</strong><p>One ticket per email for this show. '+('We’ll email a code to confirm your address before Stripe checkout.')+'</p><form id="buy">'+(email?'<label>Enter the code sent to '+esc(email)+'<input name="pin" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6}"></label>':'<label>Email address<input name="email" type="email" required autocomplete="email"></label>')+'<button class="btn hot">'+(email?'Pay with Stripe':'Send code')+'</button></form>')
- bind('buy',async fields=>{
- const out=await api('book',{id:s.id,email,...fields})
- if(out.verify)return book(s,fields.email)
- if(out.url){if(new URL(out.url).origin!=='https://checkout.stripe.com')throw Error('Invalid checkout address');location.assign(out.url);return}
- throw Error('Checkout is unavailable. Please try again later.')
-
- })
+function book(s){
+ location.assign('/checkout.html?show='+encodeURIComponent(s.id))
 }
 async function start(){
  await refresh()
@@ -168,7 +227,7 @@ start().catch(()=>{if($('salesStatus').hidden)$('showsList').textContent='Could 
 setInterval(()=>{if(!document.hidden&&!$('modal').open)refresh().catch(()=>{})},30000)
 
 function requestForm(kind){
- if(!available)return panel('<h3>Requests temporarily unavailable</h3><p>Please check back soon or call <a href="tel:+14083755746">+1 408-375-5746</a>.</p>')
+
  const mic=kind==='mic'
  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'}).format(new Date())
  const title=mic?'Open mic':'Private event'
@@ -192,6 +251,7 @@ function requestForm(kind){
  '<button class="btn hot wide">'+(mic?'Request a slot':'Request a booking')+' ↗</button></form>')
  bind('inquiry',async fields=>{
   const out=await api('requests',{...fields,kind})
+  if(!out.reference)throw Error('No confirmation received. Please call the box office.')
   if(!$('inquiry')||!$('modal').open)return
   panel('<h3>'+('Request received')+'</h3><p>'+title+' · '+esc(fields.name)+'</p><p>'+('Our team will contact you to confirm availability.')+'</p><small>Reference</small><p><code>'+esc(out.reference)+'</code></p><button class="btn black" id="done">Done</button>')
   $('done').onclick=()=>$('modal').close()

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ticket checkout • Desi Comedy Live</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/shows.css?v=10">
+<script type="module" src="/checkout.js"></script></head>
+<body><header><div class="wrap bar"><a href="/" class="brand">DESI COMEDY <b>LIVE!</b></a><a href="/#shows">← All shows</a></div></header>
+<main class="wrap pay"><section><div class="eyebrow"><i></i> Ticket checkout</div>
+<h1 id="title">Your show</h1><img id="cover" alt="" src="/live-33.jpg">
+<p id="when"></p><strong id="where"></strong></section>
+<section class="receipt"><h2>Order summary<span>.</span></h2>
+<div id="summary" hidden><p>1 × General admission</p><hr><div class="amount"><strong>Total in USD</strong><b id="total"></b></div></div>
+<p id="status" role="status">Checking ticket availability…</p>
+<form id="pay" hidden method="post">
+<label>Email for your ticket<input type="email" name="email" maxlength="254" autocomplete="email" required></label>
+<label id="code" hidden>Six-digit code<input name="pin" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" disabled></label>
+<button class="btn hot" type="submit">Send verification code →</button>
+<button type="button" id="reset" hidden>Change email or resend code</button>
+</form><p id="help" hidden><a class="btn black" href="tel:+14083755746">Call the box office ↗</a></p>
+<small>One ticket per email per show. Stripe processes card payments. After payment, check your inbox for your PDF ticket and entry code.</small>
+</section></main></body></html>
