@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!public/
+!public/**
+!server.mjs
+!readiness.mjs
+!ticket.mjs
+!requests.mjs
+!event-details.mjs

@@ -1,0 +1,306 @@
+import {ticket} from './ticket.mjs'
+import {isIP} from 'node:net'
+import {eventDetails,upload,verifyEvent} from './event-details.mjs'
+import {createServer} from 'node:http'
+import {requests} from './requests.mjs'
+import {randomUUID,randomInt,timingSafeEqual,createHash} from 'node:crypto'
+import {readFileSync,existsSync} from 'node:fs'
+import {issues} from './readiness.mjs'
+const env=process.env,port=Number(env.PORT||4141),root=env.SITE_URL
+const local=process.argv.includes('--local')
+const ready=!local&&!issues.length
+if(local)console.log('Local mode serves public pages only. Transactions disabled.')
+const sessions=new Map()
+const cookieName='__Host-dcl'
+const digest=v=>createHash('sha256').update(v).digest()
+function fail(message,status=400){throw Object.assign(Error(message),{status})}
+function authenticate(path,b,req,res){
+ const token=(req.headers.cookie||'').split(/;\s*/).find(v=>v.startsWith(cookieName+'='))?.split('=')[1]
+ const cookie=(value,seconds)=>res.setHeader('Set-Cookie',cookieName+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+seconds+'; Secure')
+ if(path==='/api/admin/login'){
+  limit('login:'+clientAddress(req),12)
+  const pass=timingSafeEqual(digest(String(b.password||'')),digest(env.ADMIN_PASSWORD))
+  if(!pass||String(b.email).trim().toLowerCase()!==env.ADMIN_EMAIL.toLowerCase())fail('Incorrect email or password.',401)
+  sessions.delete(token)
+  const id=randomUUID()
+  sessions.set(id,{until:Date.now()+28800000})
+  cookie(id,28800)
+  return {ok:true}
+ }
+ if(path==='/api/admin/logout'){sessions.delete(token);cookie('',0);return {ok:true}}
+ if(!(sessions.get(token)?.until>Date.now()))fail('Sign in to manage shows.',401)
+}
+async function request(url,headers,body,method=body?'POST':'GET'){
+ const response=await fetch(url,{headers,method,redirect:'error',body,signal:AbortSignal.timeout(12000)})
+ if(!response.ok){
+ const info=await response.json().catch(()=>({}))
+ if(info.message==='Sold out'||info.message==='Closed')fail(info.message,409)
+ console.error(new URL(url).hostname,response.status,info.code||info.error?.code)
+ fail('Service unavailable. Please try again shortly.',503)
+ }
+ return response.json()
+}
+const db=(path,body,method)=>request(env.SUPABASE_URL+'/rest/v1/'+path,{apikey:env.SUPABASE_SECRET,...(env.SUPABASE_SECRET.startsWith('ey')?{Authorization:'Bearer '+env.SUPABASE_SECRET}:{}),'Content-Type':'application/json',Prefer:'return=representation'},body&&JSON.stringify(body),method)
+const mail=(to,subject,text,key,attachments)=>request('https://api.resend.com/emails',{Authorization:'Bearer '+env.RESEND_KEY,'Content-Type':'application/json','Idempotency-Key':key},JSON.stringify({from:env.FROM_EMAIL,to,subject,text,attachments}))
+const stripe=(path,params,key)=>request('https://api.stripe.com/v1/checkout/sessions'+path,{Authorization:'Bearer '+env.STRIPE_SECRET,...(params?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},params&&new URLSearchParams(params))
+function format(s){return new Date(s.starts).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'full',timeStyle:'short'})+' ('+s.zone+')'}
+async function calendar(all=false){
+ return db('event_calendar?info->>production=eq.true&'+(all?'':'starts=gt.'+encodeURIComponent(new Date().toISOString())+'&')+'order=starts.asc')
+
+}
+function checkId(id){if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))fail('Invalid code')}
+async function patch(o,values,where=''){
+ return (await db('orders?id=eq.'+o.id+where,values,'PATCH'))[0]
+}
+const liveSession=id=>/^cs_live_[a-zA-Z0-9_]+$/.test(id)
+async function deliver(order,show){
+ if(!liveSession(order.session)||!order.stripe_payment||order.state!=='paid')fail('Unverified payment',409)
+ const [o]=await db('rpc/claim_mail',{p_order:order.id})
+ if(!o)return
+ const s=o.ticket_show||show
+ const details=s.title+'\n'+format(s)+'\n'+s.venue+'\nUSD '+(s.cents/100).toFixed(2)
+ for(const role of ['buyer','admin']){
+  const field=role+'_sent'
+  if(o[field])continue
+  try{
+   if(role==='buyer'){
+    const pdf=await ticket(o,s)
+    await mail(o.email,'Your ticket | '+s.title,details+'\n\nYour PDF ticket is attached. Show the QR at entry. One admission only.\nManual code: '+o.code+'\nKeep this ticket private.\n\nDesi Comedy Live','buyer-'+o.id,
+     [{filename:'DesiComedy-'+o.id.slice(0,8)+'.pdf',content:pdf.toString('base64')}])
+   }else await mail(env.NOTIFY_EMAIL||env.ADMIN_EMAIL,'Ticket sold | '+s.title,details+'\nBuyer: '+o.email+'\nOrder: '+o.id,'admin-'+o.id)
+   await patch(o,{[field]:true})
+  }catch{
+   console.error('Mail retry pending',role,o.id)
+   await patch(o,{mail_after:new Date(Date.now()+Math.min(3600000,120000*2**Math.min(o.mail_attempts||1,5))).toISOString()}).catch(()=>{})
+  }
+ }
+}
+export async function sync(o,s,deferMail=false){
+ if(s?.info?.production!==true||(o.session&&!liveSession(o.session)))fail('Invalid order',409)
+ if(o.state==='paid'){if(!deferMail)await deliver(o,s);return o}
+ if(o.state!=='held')return o
+ const expires=Math.floor(Date.parse(o.created)/1000)+2040
+ if(!o.session&&Date.now()/1000>=expires-1800&&Date.now()/1000<=expires+60)return {state:'held'}
+ if(!o.session&&Date.now()/1000>expires+60){
+ // Recover lost create responses before deciding whether to release stock.
+ let after='',match
+ do{
+ const sessions=await stripe('?created[gte]='+Math.floor(Date.parse(o.created)/1000-60)+'&created[lte]='+expires+'&limit=100'+after)
+ match=sessions.data.find(x=>x.livemode===true&&liveSession(x.id)&&x.client_reference_id===o.id)
+ after=sessions.has_more?'&starting_after='+sessions.data.at(-1).id:''
+ }while(!match&&after)
+ if(!match)return patch(o,{state:'expired'},'&state=eq.held&session=is.null')
+ o=await patch(o,{session:match.id},'&state=eq.held')
+ if(!o)return {}
+ }
+ const x=o.session?await stripe('/'+o.session):await stripe('',{
+ mode:'payment','line_items[0][price_data][product_data][description]':format(s)+' - '+s.venue,'payment_method_types[0]':'card',customer_email:o.email,client_reference_id:o.id,
+ expires_at:String(expires),success_url:root+'/?order='+o.id,cancel_url:root+'/?cancelled=1#shows',
+ 'line_items[0][quantity]':'1','line_items[0][price_data][currency]':'usd',
+ 'line_items[0][price_data][unit_amount]':String(s.cents),'line_items[0][price_data][product_data][name]':s.title
+ },'checkout-'+o.id)
+ if(!liveSession(x.id)||x.livemode!==true||x.mode!=='payment'||(o.session&&x.id!==o.session)||x.client_reference_id!==o.id||x.amount_total!==s.cents||x.currency!=='usd')fail('Order mismatch')
+ if(!o.session){
+  const stored=await patch(o,{session:x.id},'&state=eq.held&session=is.null')
+  if(!stored){
+   const [current]=await db('orders?id=eq.'+o.id+'&select=session,state')
+   if(current?.session!==x.id||current.state==='expired')fail('Checkout changed. Please retry.',409)
+  }
+ }
+ if(x.payment_status==='paid'){
+ if(x.status!=='complete'||!x.payment_intent||x.mode!=='payment'||x.customer_email?.toLowerCase()!==o.email)fail('Payment verification failed',409)
+ let paid=await db('rpc/settle',{p_order:o.id,p_session:x.id,p_payment:x.payment_intent,p_amount:x.amount_total,p_currency:x.currency})
+ if(Array.isArray(paid))paid=paid[0]
+ if(!paid||paid.state!=='paid')fail('Payment pending',503)
+ if(!deferMail)await deliver(paid,s)
+ return paid
+ }
+ if(x.status==='expired'&&x.payment_status==='unpaid')return await patch(o,{state:'expired'},'&state=eq.held&session=eq.'+x.id)
+ return {state:'held',url:x.url}
+}
+async function reserve(s,email){
+ let o=await db('rpc/reserve',{p_show:s.id,p_email:email})
+ if(Array.isArray(o))o=o[0]
+ if(o.state==='paid')fail('You already have a ticket. Check your email.',409)
+ const result=await sync(o,s,true)
+ if(!result?.url||new URL(result.url).origin!=='https://checkout.stripe.com')fail('Checkout closed or processing. Check your email before retrying.',409)
+ return {url:result.url}
+
+}
+function clientAddress(req){
+ const peer=req.socket.remoteAddress
+ const forwarded=req.headers['x-real-ip']
+ return env.TRUSTED_PROXY_IP&&peer===env.TRUSTED_PROXY_IP&&typeof forwarded==='string'&&isIP(forwarded)?forwarded:peer
+}
+async function throttle(bucket,max,seconds=60){
+ const ok=await db('rpc/allow_request',{p_bucket:digest(bucket).toString('hex'),p_max:max,p_seconds:seconds})
+ if(ok!==true)throw Object.assign(Error('Too many requests. Please try again later.'),{status:429,retry:seconds})
+}
+const challenges=new Map(),limits=new Map()
+function limit(key,max){
+ let v=limits.get(key)
+ if(!v||v.until<Date.now())limits.set(key,v={until:Date.now()+60000,count:0})
+ if(++v.count>max)fail('Please wait a minute before trying again.',429)
+}
+setInterval(()=>{for(const map of [limits,challenges,sessions])for(const [k,v] of map)if(v.until<Date.now())map.delete(k)},60000).unref()
+async function api(path,b,req,res){
+ if(path==='/api/shows'&&req.method==='GET')return {live:true,shows:await calendar()}
+ if(req.method!=='POST'||req.headers['content-type']!=='application/json')fail('POST JSON required')
+ const ip=clientAddress(req)
+ if(path==='/api/admin/login')await throttle('signin:'+ip,8)
+ if(path==='/api/book'&&b.pin)await throttle('pin:'+ip,20)
+ const requestContext={db,fail,checkId}
+ if(path==='/api/requests'){
+  await throttle('requests:'+ip,12)
+  return requests('submit',b,requestContext)
+ }
+ if(path.startsWith('/api/admin/')){
+ if(req.headers.origin&&req.headers.origin!==root)fail('Invalid origin',403)
+ const result=authenticate(path,b,req,res)
+ if(result)return result
+ if(path==='/api/admin/requests')return requests('list',b,requestContext)
+ if(path==='/api/admin/request-status')return requests('status',b,requestContext)
+ if(path==='/api/admin/dashboard')return {live:true,shows:await calendar(true)}
+ if(path==='/api/admin/bookings'){
+  checkId(b.id)
+  const offset=b.offset??0
+  if(!Number.isSafeInteger(offset)||offset<0)fail('Invalid page')
+  const rows=await db('orders?session=like.cs_live_*&show_id=eq.'+b.id+'&select=email,state,created,used_at,buyer_sent&order=created.desc,id.desc&limit=51&offset='+offset)
+  return {more:rows.length>50,rows:rows.slice(0,50).map(({email,state,created,used_at,buyer_sent})=>({email,state,created,used_at,buyer_sent}))}
+ }
+ if(path==='/api/admin/release'){
+  checkId(b.id)
+  const {expected,amount}=b
+  const s=(await calendar()).find(s=>s.id===b.id)
+  if(!s||Date.parse(s.starts)<=Date.now()+2100000)fail('Sales closed',409)
+  if(s.released!==expected)fail('Inventory changed. Refresh before releasing more tickets.',409)
+  if(!Number.isInteger(amount)||amount<1||expected+amount>s.capacity)fail('Check the number of tickets available to release.')
+  const released=expected+amount
+  if(!(await db('shows?id=eq.'+s.id+'&released=eq.'+expected,{released},'PATCH')).length)fail('Inventory changed. Refresh.',409)
+  return {released}
+ }
+ if(path==='/api/admin/event-details'){
+  checkId(b.id)
+  const changes=eventDetails(b,fail)
+  if(!(await db('shows?info->>production=eq.true&id=eq.'+b.id,changes,'PATCH')).length)fail('Unknown show',404)
+  return {id:b.id}
+ }
+ if(path==='/api/admin/show'){
+ const {title,venue,starts,zone,capacity,cents,poster=''}=b
+ const {released=0}=b
+ if(!Number.isInteger(released)||released<0||released>capacity)fail('Initial release must be within venue capacity.')
+ const s={title,venue,starts,zone,capacity,cents,released,...eventDetails(b,fail)}
+ if(![title,venue,zone,starts].every(t=>typeof t==='string'&&t.trim()&&t.length<200)||!Number.isInteger(capacity)||capacity<1||capacity>100000||!Number.isInteger(cents)||cents<50||cents>99999999||!(Date.parse(starts)>Date.now()+2100000))fail('Check show details. Start time must be over 35 minutes away.')
+ try{format(s)}catch{fail('Invalid time zone')}
+ s.starts=new Date(starts).toISOString()
+ s.id=randomUUID()
+ await db('shows',s)
+ return {ok:true,id:s.id}
+ }
+ if(path==='/api/admin/check'){
+ checkId(b.code);checkId(b.id)
+ const [o]=await db('orders?session=like.cs_live_*&show_id=eq.'+b.id+'&code=eq.'+b.code+'&state=eq.paid&used_at=is.null',{used_at:new Date()},'PATCH')
+ if(o)return {email:o.email}
+ fail('Wrong show, invalid code or already checked in.',409)
+ }
+ }
+ if(path==='/api/status'){
+ checkId(b.id);limit('order'+b.id,15)
+ const [o]=await db('orders?id=eq.'+b.id+'&session=like.cs_live_*&select=state,buyer_sent')
+ return {paid:o?.state==='paid',sent:o?.buyer_sent}
+ }
+ if(path==='/api/book'){
+ checkId(b.id)
+ const email=String(b.email).trim().toLowerCase()
+ if(!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)||email.length>254)fail('Enter a valid email')
+ limit('book'+ip,40)
+ const s=(await calendar()).find(x=>x.id===b.id)
+ if(!s||!s.released||Date.parse(s.starts)<=Date.now()+2100000)fail('Sales closed',409)
+ const key=email+'|'+s.id
+ if(!b.pin){
+ await throttle('mail:'+ip,12);await throttle('verify:'+email,2);await throttle('hour:'+email,8,3600)
+ const pin=String(randomInt(100000,1000000))
+ challenges.set(key,{pin,tries:0,until:Date.now()+600000})
+ await mail(email,'Confirm your Desi Comedy Live email','Your verification code is '+pin+'. Valid for 10 minutes. Ignore if you did not request it.',randomUUID())
+ return {verify:true}
+ }
+ const challenge=challenges.get(key)
+ if(!challenge||challenge.until<Date.now()||++challenge.tries>5||challenge.pin!==b.pin)fail('Invalid or expired code. Reopen to request a new code.')
+ challenges.delete(key)
+ return reserve(s,email)
+ }
+ fail('Not found',404)
+}
+let busy=false
+async function reconcile(){
+ if(busy)return
+ busy=true
+ try{
+ const orders=[]
+ let cursor=''
+ do{
+ const page=await db('orders?shows.info->>production=eq.true&or=(state.eq.held,and(state.eq.paid,mail_after.lte.'+encodeURIComponent(new Date().toISOString())+',or(buyer_sent.eq.false,admin_sent.eq.false)))&select=*,shows!inner(*)&order=id.asc&limit=250'+cursor)
+ orders.push(...page)
+ cursor=page.length===250?'&id=gt.'+page.at(-1).id:''
+ }while(cursor)
+ for(let i=0;i<orders.length;i+=6)await Promise.allSettled(orders.slice(i,i+6).map(o=>sync(o,o.shows).catch(()=>console.error('Retry',o.id))))
+ }finally{busy=false}
+}
+if(ready)setInterval(()=>reconcile().catch(()=>console.error('Reconciliation failed')),15000)
+const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml',json:'application/json',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}
+export async function handle(req,res){
+ res.setHeader('Cache-Control','no-store')
+ res.setHeader('Content-Type','application/json')
+ res.setHeader('Referrer-Policy','no-referrer')
+ res.setHeader('X-Content-Type-Options','nosniff')
+ res.setHeader('Permissions-Policy','camera=(self), microphone=(), geolocation=()')
+ res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' https: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+ try{
+ let path=new URL(req.url,'http://localhost').pathname
+ if(path==='/readyz'){res.statusCode=ready?200:503;res.end(JSON.stringify({ready}));return}
+ if(path.startsWith('/api/')&&(!ready||req.headers.host!==new URL(root).host))fail('Ticket sales and requests are temporarily unavailable.',503)
+ const ip=clientAddress(req)
+ if(path.startsWith('/api/')&&path!=='/api/stripe/webhook')limit('api:'+ip,240)
+ if(path==='/api/admin/image')limit('img:'+ip,25)
+ if(path==='/api/shows'&&req.method==='GET')limit('calendar:'+ip,60)
+ if(path==='/api/status')limit('status:'+ip,50)
+ if(path==='/jsqr.js'){
+  res.setHeader('Content-Type','text/javascript')
+  res.setHeader('Cache-Control','public,max-age=86400')
+  res.end(readFileSync('node_modules/jsqr/dist/jsQR.js'));return
+ }
+ if(path==='/api/admin/image'){
+  if(req.method!=='POST'||(req.headers.origin&&req.headers.origin!==root))fail('Invalid request',403)
+  authenticate(path,{},req,res)
+  res.end(JSON.stringify(await upload(req,fail)));return
+ }
+ if(path==='/api/stripe/webhook'&&req.method==='POST'){
+  let raw=''
+  req.setEncoding('utf8')
+  for await(const chunk of req){raw+=chunk;if(raw.length>262144)fail('Too large',413)}
+  const event=verifyEvent(raw,req.headers['stripe-signature'],env.STRIPE_WEBHOOK_SECRET,fail)
+  if(['checkout.session.completed','checkout.session.expired','checkout.session.async_payment_succeeded'].includes(event.type)){
+   const session=event.data.object
+   if(event.livemode===true&&session.livemode===true&&liveSession(session.id)){
+    const [order]=await db('orders?session=eq.'+session.id+'&select=*,shows(*)')
+    if(order&&order.id===session.client_reference_id&&order.state!=='expired')await sync(order,order.shows,true)
+   }
+  }
+  res.end('{"received":true}');return
+ }
+ if(path.startsWith('/api/')){
+ let body=''
+ req.setEncoding('utf8')
+ for await(const chunk of req){body+=chunk;if(body.length>(['/api/admin/show','/api/admin/event-details'].includes(path)?24000:5000))fail('Request too large',413)}
+ res.end(JSON.stringify(await api(path,body?JSON.parse(body):{},req,res)));return
+ }
+ if(path==='/')path='/index.html'
+ if(path==='/admin')path='/admin.html'
+ const type=types[path.split('.').pop()]
+ if(!/^\/[\w-]+\.\w+$/.test(path)||!type||!existsSync('public'+path))fail('Not found',404)
+ res.setHeader('Content-Type',type+'; charset=utf-8')
+ if(!path.endsWith('html'))res.setHeader('Cache-Control','public,max-age=300')
+ res.end(readFileSync('public'+path))
+ }catch(e){if(e.status===429)res.setHeader('Retry-After',String(e.retry||60));res.statusCode=e instanceof SyntaxError?400:e.status||500;res.end(JSON.stringify({error:e.status?e.message:'Please try again.'}))}
+}
+createServer({requestTimeout:30000,headersTimeout:12000},handle).listen(port,local?'127.0.0.1':'0.0.0.0',()=>console.log(local?'http://127.0.0.1:'+port:('Listening on port '+port)))
