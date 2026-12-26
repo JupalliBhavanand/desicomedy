@@ -8,6 +8,10 @@ import {readFileSync} from 'node:fs'
 import {issues,services} from './readiness.mjs'
 const env=process.env,port=Number(env.PORT||4141),root=env.SITE_URL
 const local=process.argv.includes('--local')
+const hosts=new Set(URL.canParse(root)?[new URL(root).host]:[])
+if(env.VERCEL_ENV==='production'){
+ for(const h of [env.VERCEL_URL,env.VERCEL_BRANCH_URL,env.VERCEL_PROJECT_PRODUCTION_URL,'desicomedy.vercel.app','www.desicomedylive.com','desicomedylive.com'])if(h)hosts.add(h)
+}
 const ready=!local&&!issues.length
 if(local)console.log('Local mode serves public pages only. Transactions disabled.')
 const calendarReady=!local&&services.calendar
@@ -145,13 +149,17 @@ async function throttle(bucket,max,seconds=60){
  const ok=await db('rpc/allow_request',{p_bucket:digest(bucket).toString('hex'),p_max:max,p_seconds:seconds})
  if(ok!==true)throw Object.assign(Error('Too many requests. Please try again later.'),{status:429,retry:seconds})
 }
-const challenges=new Map(),limits=new Map()
+const limits=new Map()
+// A signed challenge can be verified by any instance. Attempt limits are shared in Supabase.
+function proof(key,expires,nonce,pin){
+ return createHmac('sha256',env.SUPABASE_SECRET).update(JSON.stringify(['email-code',key,expires,nonce,pin])).digest('base64url')
+}
 function limit(key,max){
  let v=limits.get(key)
  if(!v||v.until<Date.now())limits.set(key,v={until:Date.now()+60000,count:0})
  if(++v.count>max)fail('Please wait a minute before trying again.',429)
 }
-setInterval(()=>{for(const map of [limits,challenges])for(const [k,v] of map)if(v.until<Date.now())map.delete(k)},60000).unref()
+setInterval(()=>{for(const [k,v] of limits)if(v.until<Date.now())limits.delete(k)},60000).unref()
 async function api(path,b,req,res){
  if(path==='/api/shows'&&req.method==='GET')return {live:ready,calendar:calendarReady,requests:requestsReady,shows:calendarReady?await calendar():[]}
  if(req.method!=='POST'||req.headers['content-type']!=='application/json')fail('POST JSON required')
@@ -164,7 +172,7 @@ async function api(path,b,req,res){
   return requests('submit',b,requestContext)
  }
  if(path.startsWith('/api/admin/')){
- if(req.headers.origin&&req.headers.origin!==root)fail('Invalid origin',403)
+ if(req.headers.origin&&req.headers.origin!=='https://'+req.headers.host)fail('Invalid origin',403)
  const result=authenticate(path,b,req,res)
  if(result)return result
  if(path==='/api/admin/requests')return requests('list',b,requestContext)
@@ -225,17 +233,20 @@ async function api(path,b,req,res){
  limit('book'+ip,40)
  const s=(await calendar()).find(x=>x.id===b.id)
  if(!s||!s.released||Date.parse(s.starts)<=Date.now()+2100000)fail('Sales closed',409)
- const key=email+'|'+s.id
+ if(b.cents!==s.cents)fail('The price changed. Refresh checkout before continuing.',409)
+ const key=email+'|'+s.id+'|'+s.cents
  if(!b.pin){
  await throttle('mail:'+ip,12);await throttle('verify:'+email,2);await throttle('hour:'+email,8,3600)
  const pin=String(randomInt(100000,1000000))
- challenges.set(key,{pin,tries:0,until:Date.now()+600000})
+ const expires=String(Date.now()+600000),nonce=randomUUID()
  await mail(email,'Confirm your Desi Comedy Live email','Your verification code is '+pin+'. Valid for 10 minutes. Ignore if you did not request it.',randomUUID())
- return {verify:true}
+ return {verify:true,challenge:[expires,nonce,proof(key,expires,nonce,pin)].join('.')}
  }
- const challenge=challenges.get(key)
- if(!challenge||challenge.until<Date.now()||++challenge.tries>5||challenge.pin!==b.pin)fail('Invalid or expired code. Reopen to request a new code.')
- challenges.delete(key)
+ const [expires,nonce,mac,extra]=String(b.challenge||'').split('.')
+ if(!/^\d{13}$/.test(expires)||Number(expires)<=Date.now()||!nonce||!mac||extra!==undefined||!/^\d{6}$/.test(b.pin))fail('Request a new verification code.')
+ await throttle('challenge:'+key+nonce,5,600)
+ if(!timingSafeEqual(digest(mac),digest(proof(key,expires,nonce,String(b.pin)))))fail('Check the code or request a new one.')
+ await throttle('redeem:'+key+nonce,1,600)
  return reserve(s,email)
  }
  fail('Not found',404)
@@ -255,10 +266,12 @@ async function reconcile(){
  for(let i=0;i<orders.length;i+=6)await Promise.allSettled(orders.slice(i,i+6).map(o=>sync(o,o.shows).catch(()=>console.error('Retry',o.id))))
  }finally{busy=false}
 }
-if(ready)setInterval(()=>reconcile().catch(()=>console.error('Reconciliation failed')),15000)
+if(ready&&!env.VERCEL)setInterval(()=>reconcile().catch(()=>console.error('Reconciliation failed')),15000)
 const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml',json:'application/json',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}
 // Explicit file URLs keep static assets in the traced server bundle.
 const assets=new Map([
+ ['/checkout.html',new URL('./public/checkout.html',import.meta.url)],
+ ['/checkout.js',new URL('./public/checkout.js',import.meta.url)],
  ['/admin.css',new URL('./public/admin.css',import.meta.url)],
  ['/admin.html',new URL('./public/admin.html',import.meta.url)],
  ['/admin.js',new URL('./public/admin.js',import.meta.url)],
@@ -282,7 +295,7 @@ export async function handle(req,res){
  let path=new URL(req.url,'http://localhost').pathname
  if(path==='/readyz'){res.statusCode=ready?200:503;res.end(JSON.stringify({ready,admin:adminReady,calendar:calendarReady,requests:requestsReady}));return}
  if(path.startsWith('/api/')){
-  if(local||!URL.canParse(root)||req.headers.host!==new URL(root).host)fail('Check the configured site address.',503)
+  if(local||!hosts.has(req.headers.host))fail('Check the configured site address.',503)
   if(path.startsWith('/api/admin/')){
    if(!adminReady)fail('Admin sign-in requires valid credentials and a connected event database.',503)
   }else if(path==='/api/requests'){
@@ -302,7 +315,7 @@ export async function handle(req,res){
   res.end(readFileSync(new URL('./node_modules/jsqr/dist/jsQR.js',import.meta.url)));return
  }
  if(path==='/api/admin/image'){
-  if(req.method!=='POST'||(req.headers.origin&&req.headers.origin!==root))fail('Invalid request',403)
+  if(req.method!=='POST'||(req.headers.origin&&req.headers.origin!=='https://'+req.headers.host))fail('Invalid request',403)
   authenticate(path,{},req,res)
   res.end(JSON.stringify(await upload(req,fail)));return
  }
@@ -315,7 +328,13 @@ export async function handle(req,res){
    const session=event.data.object
    if(event.livemode===true&&session.livemode===true&&liveSession(session.id)){
     const [order]=await db('orders?session=eq.'+session.id+'&select=*,shows(*)')
-    if(order&&order.id===session.client_reference_id&&order.state!=='expired')await sync(order,order.shows,true)
+    if(order&&order.id===session.client_reference_id&&order.state!=='expired'){
+     const result=await sync(order,order.shows,!env.VERCEL)
+     if(env.VERCEL&&result.state==='paid'){
+      const [receipt]=await db('orders?id=eq.'+order.id+'&select=buyer_sent,admin_sent')
+      if(!receipt?.buyer_sent||!receipt.admin_sent)fail('Delivery pending',503)
+     }
+    }
    }
   }
   res.end('{"received":true}');return
@@ -334,6 +353,10 @@ export async function handle(req,res){
  }
  if(path==='/')path='/index.html'
  if(path==='/admin')path='/admin.html'
+ if(/^\/live-\d{1,2}\.jpg$/.test(path)){
+  res.setHeader('Content-Type','image/jpeg')
+  res.end(readFileSync(new URL('./public'+path,import.meta.url)));return
+ }
  const type=types[path.split('.').pop()]
  if(!type||!assets.has(path))fail('Not found',404)
  res.setHeader('Content-Type',type+'; charset=utf-8')
