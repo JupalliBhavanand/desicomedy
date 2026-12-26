@@ -4,7 +4,7 @@ import {eventDetails,upload,verifyEvent} from './event-details.mjs'
 import {createServer} from 'node:http'
 import {requests} from './requests.mjs'
 import {randomUUID,randomInt,timingSafeEqual,createHash} from 'node:crypto'
-import {readFileSync,existsSync} from 'node:fs'
+import {readFileSync} from 'node:fs'
 import {issues} from './readiness.mjs'
 const env=process.env,port=Number(env.PORT||4141),root=env.SITE_URL
 const local=process.argv.includes('--local')
@@ -248,6 +248,20 @@ async function reconcile(){
 }
 if(ready)setInterval(()=>reconcile().catch(()=>console.error('Reconciliation failed')),15000)
 const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml',json:'application/json',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}
+// Explicit file URLs keep static assets in the traced server bundle.
+const assets=new Map([
+ ['/admin.css',new URL('./public/admin.css',import.meta.url)],
+ ['/admin.html',new URL('./public/admin.html',import.meta.url)],
+ ['/admin.js',new URL('./public/admin.js',import.meta.url)],
+ ['/app.js',new URL('./public/app.js',import.meta.url)],
+ ['/assets.json',new URL('./public/assets.json',import.meta.url)],
+ ['/grain.svg',new URL('./public/grain.svg',import.meta.url)],
+ ['/index.html',new URL('./public/index.html',import.meta.url)],
+ ['/mic.svg',new URL('./public/mic.svg',import.meta.url)],
+ ['/scanner.js',new URL('./public/scanner.js',import.meta.url)],
+ ['/shows.css',new URL('./public/shows.css',import.meta.url)],
+ ['/style.css',new URL('./public/style.css',import.meta.url)],
+])
 export async function handle(req,res){
  res.setHeader('Cache-Control','no-store')
  res.setHeader('Content-Type','application/json')
@@ -267,7 +281,7 @@ export async function handle(req,res){
  if(path==='/jsqr.js'){
   res.setHeader('Content-Type','text/javascript')
   res.setHeader('Cache-Control','public,max-age=86400')
-  res.end(readFileSync('node_modules/jsqr/dist/jsQR.js'));return
+  res.end(readFileSync(new URL('./node_modules/jsqr/dist/jsQR.js',import.meta.url)));return
  }
  if(path==='/api/admin/image'){
   if(req.method!=='POST'||(req.headers.origin&&req.headers.origin!==root))fail('Invalid request',403)
@@ -297,10 +311,10 @@ export async function handle(req,res){
  if(path==='/')path='/index.html'
  if(path==='/admin')path='/admin.html'
  const type=types[path.split('.').pop()]
- if(!/^\/[\w-]+\.\w+$/.test(path)||!type||!existsSync('public'+path))fail('Not found',404)
+ if(!type||!assets.has(path))fail('Not found',404)
  res.setHeader('Content-Type',type+'; charset=utf-8')
  if(!path.endsWith('html'))res.setHeader('Cache-Control','public,max-age=300')
- res.end(readFileSync('public'+path))
+ res.end(readFileSync(assets.get(path)))
  }catch(e){if(e.status===429)res.setHeader('Retry-After',String(e.retry||60));res.statusCode=e instanceof SyntaxError?400:e.status||500;res.end(JSON.stringify({error:e.status?e.message:'Please try again.'}))}
 }
 export default handle
