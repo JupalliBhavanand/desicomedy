@@ -1,4 +1,6 @@
 const e=process.env
+// A copied homepage URL may include a trailing slash. Keep the strict origin check below.
+if(e.SITE_URL)e.SITE_URL=e.SITE_URL.trim().replace(/\/+$/,'')
 if(e.VERCEL_ENV==='production'&&e.VERCEL_PROJECT_PRODUCTION_URL&&(!e.SITE_URL||e.SITE_URL==='https://tickets.example.com')){
  e.SITE_URL='https://'+e.VERCEL_PROJECT_PRODUCTION_URL
 }
@@ -59,6 +61,7 @@ await Promise.all([
  })
 ])
 export const services={
+ requestConfigured:site&&supa,
  calendar:site&&calendarOK,
  requests:site&&requestsOK&&throttleOK,
  admin:site&&calendarOK&&throttleOK&&adminEmail&&password

@@ -36,8 +36,13 @@ export async function requests(path,b,{db,fail,checkId}){
  if(!['mic','private'].includes(b.kind))fail('Choose a request type.')
  if(path==='submit'){
   const record={id:randomUUID(),kind:b.kind,details:validate(b,fail),created:new Date().toISOString(),status:'New'}
-  await db('event_requests',record)
-  return {reference:record.id}
+  const saved=await db('event_requests',record)
+  const row=saved?.[0]
+  if(row?.id!==record.id||row.kind!==record.kind||
+     Object.entries(record.details).some(([key,value])=>row.details?.[key]!==value)){
+   fail('Unable to confirm the saved request. Please contact the box office before retrying.',503)
+  }
+  return {reference:row.id}
  }
  const offset=b.offset??0
  if(!Number.isSafeInteger(offset)||offset<0)fail('Invalid page')

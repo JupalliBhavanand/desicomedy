@@ -299,7 +299,9 @@ export async function handle(req,res){
   if(path.startsWith('/api/admin/')){
    if(!adminReady)fail('Admin sign-in requires valid credentials and a connected event database.',503)
   }else if(path==='/api/requests'){
-   if(!requestsReady)fail('Event requests are temporarily unavailable.',503)
+   // A transient startup probe must not block submissions for the life of an instance.
+   // The live request still has to pass the database rate limit and confirmed insert.
+   if(!services.requestConfigured)fail('This deployment cannot save requests. Please open desicomedy.vercel.app and try again.',503)
   }else if(path==='/api/shows'){
    if(!calendarReady&&!requestsReady)fail('Event services are unavailable.',503)
   }else if(!ready)fail('Ticket checkout is temporarily unavailable.',503)
