@@ -47,7 +47,6 @@ async function request(url,headers,body,method=body?'POST':'GET'){
  const response=await fetch(url,{headers,method,redirect:'error',body,signal:AbortSignal.timeout(12000)})
  if(!response.ok){
  const info=await response.json().catch(()=>({}))
- if(method==='DELETE'&&info.code==='23503')fail('Shows with booking history, including expired reservations, cannot be deleted.',409)
  if(info.message==='Sold out'||info.message==='Closed')fail(info.message,409)
  if(new URL(url).hostname==='api.stripe.com'){
   const {type,code,param}=info.error||{}
@@ -64,9 +63,10 @@ async function request(url,headers,body,method=body?'POST':'GET'){
 const db=(path,body,method)=>request(env.SUPABASE_URL+'/rest/v1/'+path,{apikey:env.SUPABASE_SECRET,...(env.SUPABASE_SECRET.startsWith('ey')?{Authorization:'Bearer '+env.SUPABASE_SECRET}:{}),'Content-Type':'application/json',Prefer:'return=representation'},body&&JSON.stringify(body),method)
 const mail=(to,subject,text,key,attachments)=>request('https://api.resend.com/emails',{Authorization:'Bearer '+env.RESEND_KEY,'Content-Type':'application/json','Idempotency-Key':key},JSON.stringify({from:env.FROM_EMAIL,to,subject,text,attachments}))
 const stripe=(path,params,key)=>request('https://api.stripe.com/v1/checkout/sessions'+path,{Authorization:'Bearer '+env.STRIPE_SECRET,'Stripe-Version':Stripe.API_VERSION,...(params?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},params&&new URLSearchParams(params))
-function format(s){return new Date(s.starts).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'full',timeStyle:'short'})+' ('+s.zone+')'}
+function format(s){return new Date(s.starts).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'full',timeStyle:'short',hour12:true})+' ('+s.zone+')'}
 async function calendar(all=false){
- return db('event_calendar?info->>production=eq.true&'+(all?'':'starts=gt.'+encodeURIComponent(new Date().toISOString())+'&')+'order=starts.asc')
+ const rows=await db('event_calendar?info->>production=eq.true&'+(all?'':'starts=gt.'+encodeURIComponent(new Date().toISOString())+'&')+'order=starts.asc')
+ return all?rows:rows.filter(s=>!s.info?.archived)
 
 }
 function checkId(id){if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))fail('Invalid code')}
@@ -211,17 +211,17 @@ async function api(path,b,req,res){
   if(s.released!==expected)fail('Inventory changed. Refresh before releasing more tickets.',409)
   if(!Number.isInteger(amount)||amount<1||expected+amount>s.capacity)fail('Check the number of tickets available to release.')
   const released=expected+amount
-  if(!(await db('shows?id=eq.'+s.id+'&capacity=gte.'+released+'&released=eq.'+expected,{released},'PATCH')).length)fail('Inventory changed. Refresh.',409)
+  if(!(await db('shows?info->>archived=is.null&id=eq.'+s.id+'&capacity=gte.'+released+'&released=eq.'+expected,{released},'PATCH')).length)fail('Inventory changed. Refresh.',409)
   return {released}
  }
  if(path==='/api/admin/event-details'){
   checkId(b.id)
   const changes=eventDetails(b,fail)
   changes.info.revision=randomUUID()
-  if(!(await db('shows?info->>production=eq.true&id=eq.'+b.id,changes,'PATCH')).length)fail('Unknown show',404)
+  if(!(await db('shows?info->>production=eq.true&info->>archived=is.null&id=eq.'+b.id,changes,'PATCH')).length)fail('Unknown show',404)
   return {id:b.id}
  }
- if(path==='/api/admin/delete-show'||path==='/api/admin/update-show'){
+ if(['/api/admin/delete-show','/api/admin/restore-show','/api/admin/update-show'].includes(path)){
   checkId(b.id)
   const [old]=await db('event_calendar?info->>production=eq.true&id=eq.'+b.id)
   if(!old)fail('Show no longer exists. Refresh the dashboard.',404)
@@ -230,12 +230,17 @@ async function api(path,b,req,res){
   if(version!==b.revision||old.released!==b.released)conflict()
   if(version!==null)checkId(version)
   const where='shows?info->>production=eq.true&id=eq.'+old.id+'&released=eq.'+old.released+'&info->>revision='+(version?'eq.'+version:'is.null')
-  if(path==='/api/admin/delete-show'){
-   if(old.sold||old.remaining<old.released)fail('Cannot delete a show with paid tickets or active reservations.',409)
-   // The orders foreign key protects historical orders and concurrent checkouts.
-   if(!(await db(where,undefined,'DELETE')).length)conflict()
-   return {ok:true}
+  if(path!=='/api/admin/update-show'){
+   // Keep the production flag and order references for existing checkouts and check-in.
+   const archived=path==='/api/admin/delete-show'
+   if(Boolean(old.info.archived)===archived)conflict()
+   const info={...old.info,revision:randomUUID()}
+   if(archived)info.archived=true
+   else delete info.archived
+   if(!(await db(where,{info},'PATCH')).length)conflict()
+   return {ok:true,archived}
   }
+  if(old.info.archived)fail('Restore this show before editing.',409)
   const {title,venue,capacity,cents,starts,zone}=b
   if(typeof title!=='string'||!title.trim()||title.length>150||typeof venue!=='string'||!venue.trim()||venue.length>190)fail('Check the show title and venue.')
   if(!Number.isInteger(capacity)||capacity<Math.max(1,old.released)||capacity>100000)fail('Capacity must cover all released tickets.')
