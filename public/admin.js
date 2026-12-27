@@ -4,12 +4,12 @@ const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone
 $('zone').textContent=zone+' · at least 35 minutes from now'
-let shows=[],revision=0
+let shows=[],revision=0,archived=false
 function signedIn(ok){
  $('login').hidden=ok
  $('desk').hidden=$('logout').hidden=!ok
  if(!ok){
-  revision++;inbox('shows');shows=[];$('editor').close();$('event').replaceChildren();$('details').replaceChildren()
+  archived=false;revision++;inbox('shows');shows=[];$('editor').close();$('event').replaceChildren();$('details').replaceChildren()
   $('login').reset();$('create').reset();$('notice').textContent=''
  }
 }
@@ -33,11 +33,12 @@ function submit(id,action){
   run(form.querySelector('button[type=submit],button:not([type])'),()=>action(Object.fromEntries(new FormData(form))))
  }
 }
-function stamp(s,time){return new Date(time).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'medium',timeStyle:'short'})}
+function stamp(s,time){return new Date(time).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'medium',timeStyle:'short',hour12:true})}
 async function dashboard(selected=$('event').value){
  const out=await call('dashboard')
  if(out.live!==true)throw Error('Live dashboard unavailable')
- shows=out.shows
+ shows=out.shows.filter(s=>Boolean(s.info?.archived)===archived)
+ $('archiveToggle').textContent=archived?'Back to active shows':'Archived shows ('+out.shows.filter(s=>s.info?.archived).length+')'
  signedIn(true)
  $('mode').textContent=out.checkout===false?'Event management is available. Ticket checkout is paused.':'Live inventory · Times are shown in the show’s time zone.'
  $('event').replaceChildren(...shows.map(s=>new Option(s.title+' · '+stamp(s,s.starts),s.id)))
@@ -49,9 +50,11 @@ async function details(){
  stopScanner()
  const current=++revision
  const s=shows.find(s=>s.id===$('event').value)
+ if(archived)$('mode').textContent='Archived shows are hidden from customers. Existing tickets and check-in stay valid.'
+ if(!s&&archived){$('details').textContent='No archived shows.';return}
  if(!s){$('details').innerHTML='<div class="empty">Use New show to publish your first event.</div>';return}
  const left=s.capacity-s.released
- const closed=Date.parse(s.starts)<=Date.now()+2100000
+ const closed=archived||Date.parse(s.starts)<=Date.now()+2100000
  const totals=[['Capacity',s.capacity],['Released',s.released],['Available',s.remaining],['Sold',s.sold],['Gross sales',money(s.sold*s.cents)]]
  $('details').innerHTML='<h3>'+esc(s.title)+'</h3><p>'+esc(s.venue)+' · '+esc(stamp(s,s.starts))+' ('+esc(s.zone)+') · '+money(s.cents)+'</p>'+
  '<div class="metrics">'+totals.map(([label,value])=>'<div>'+label+'<strong>'+value+'</strong></div>').join('')+'</div>'+
@@ -63,16 +66,20 @@ async function details(){
  editButton.className='btn black';editButton.textContent='Edit show'
  editButton.onclick=()=>editor(s)
  const remove=document.createElement('button')
- remove.className='btn hot';remove.textContent='Delete show'
+ remove.className='btn hot';remove.textContent=archived?'Restore show':'Delete show'
  remove.onclick=()=>{
-  if(!confirm('Permanently delete "'+s.title+'" on '+stamp(s,s.starts)+'? This cannot be undone.'))return
+  const restore=archived
+  const message=restore?'Restore this show and reopen eligible sales?':'Remove this show from sale and move it to Archived shows? Existing tickets and open checkouts remain valid. No refunds or emails will be sent.'
+  if(!confirm(s.title+' - '+stamp(s,s.starts)+'\n\n'+message))return
   run(remove,async()=>{
-   await call('delete-show',{id:s.id,revision:s.info?.revision??null,released:s.released})
-   await dashboard('');notify('Deleted '+s.title)
+   await call(restore?'restore-show':'delete-show',{id:s.id,revision:s.info?.revision??null,released:s.released})
+   archived=false
+   await dashboard(restore?s.id:'');notify((restore?'Restored ':'Moved to Archived shows: ')+s.title)
   })
  }
  const actions=document.createElement('p')
- actions.append(editButton,' ',remove)
+ if(!archived)actions.append(editButton,' ')
+ actions.append(remove)
  $('details').querySelector('.metrics').before(actions)
  if($('release'))submit('release',async f=>{
   const amount=Number(f.amount)
@@ -99,6 +106,10 @@ async function details(){
  await page(0)
 }
 $('close').onclick=()=>$('editor').close()
+$('archiveToggle').onclick=()=>run($('archiveToggle'),async()=>{
+ archived=!archived
+ try{await dashboard('')}catch(e){archived=!archived;throw e}
+})
 $('refresh').onclick=()=>run($('refresh'),()=>dashboard())
 $('event').onchange=()=>run($('event'),details)
 $('logout').onclick=()=>run($('logout'),async()=>{await call('logout');signedIn(false)})
@@ -161,12 +172,32 @@ async function sendPhoto(photo){
  photo.saved=result.url
  return result.url
 }
+function setClock(el,time,label){
+ const [hour,minute]=(time||'').split(':').map(Number)
+ el.replaceChildren()
+ function choice(name,values,selected){
+  const field=document.createElement('select')
+  field.required=true
+  field.setAttribute('aria-label',label+' '+name)
+  field.add(new Option(name,''))
+  for(const v of values)field.add(new Option(v,v))
+  field.value=time?String(selected):''
+  el.append(field)
+ }
+ choice('Hr',Array.from({length:12},(_,i)=>i+1),hour%12||12)
+ choice('Min',Array.from({length:60},(_,i)=>String(i).padStart(2,'0')),String(minute).padStart(2,'0'))
+ choice('AM/PM',['AM','PM'],hour>=12?'PM':'AM')
+}
+function readClock(el){
+ const [h,m,period]=Array.from(el.children,x=>x.value)
+ return String(Number(h)%12+(period==='PM'?12:0)).padStart(2,'0')+':'+m
+}
 function activity(item={}){
  if($('agenda').children.length>=18)return
  const row=document.createElement('div')
  row.className='activity'
- row.innerHTML='<input type="time" aria-label="Activity time" required><input aria-label="Activity name" placeholder="Doors open, headline act…" maxlength="120" required><button type="button" aria-label="Remove activity">×</button>'
- row.children[0].value=item.time||''
+ row.innerHTML='<div class="clock"></div><input aria-label="Activity name" placeholder="Doors open, headline act…" maxlength="120" required><button type="button" aria-label="Remove activity">×</button>'
+ setClock(row.children[0],item.time,'Activity')
  row.children[1].value=item.label||''
  row.lastChild.onclick=()=>row.remove()
  $('agenda').append(row)
@@ -182,13 +213,14 @@ function editor(s){
  $('create').reset()
  $('error').textContent=''
  const fields=$('create').elements
+ setClock($('startClock'),s?localStart(s).slice(11):'','Show start')
  fields.released.readOnly=!!s
  fields.price.readOnly=!!s?.released
  fields.capacity.min=Math.max(1,s?.released||0)
  $('releaseHint').textContent=s?'Use Release tickets in the dashboard to increase inventory.'+(s.released?' Price is locked after release.':'')+' Changes do not email ticket holders.':initialHint
  if(s){
   for(const key of ['title','venue','capacity','released'])fields.namedItem(key).value=s[key]
-  fields.starts.value=localStart(s)
+  fields.showDate.value=localStart(s).slice(0,10)
   fields.price.value=(s.cents/100).toFixed(2)
  }
  $('editor').querySelector('h3').textContent=s?'Edit show':'Publish a show'
@@ -205,10 +237,11 @@ $('editor').onclose=()=>{for(const p of photos)if(p.file)URL.revokeObjectURL(p.u
 $('new').onclick=()=>editor()
 submit('create',async f=>{
  if(!addLink())return
- const schedule=Array.from($('agenda').children,row=>({time:row.children[0].value,label:row.children[1].value.trim()}))
+ const schedule=Array.from($('agenda').children,row=>({time:readClock(row.children[0]),label:row.children[1].value.trim()}))
  const payload={description:f.description,schedule,images:[]}
  const target=editing
  if(target)Object.assign(payload,{id:target.id,revision:target.info?.revision??null})
+ f.starts=f.showDate+'T'+readClock($('startClock'))
  const sameTime=target&&f.starts===localStart(target)
  Object.assign(payload,{title:f.title.trim(),venue:f.venue.trim(),zone:sameTime?target.zone:zone,starts:sameTime?target.starts:new Date(f.starts).toISOString(),capacity:Number(f.capacity),released:Number(f.released),cents:Math.round(Number(f.price)*100)})
  const pending=[...photos]
@@ -216,7 +249,7 @@ submit('create',async f=>{
  if(!$('editor').open||target!==editing)return
  const {id}=await call(target?'update-show':'show',payload)
  $('editor').close()
- await inbox('shows');await dashboard(id);notify((target?'Updated · ':'Published · ')+payload.title)
+ archived=false;await inbox('shows');await dashboard(id);notify((target?'Updated · ':'Published · ')+payload.title)
 })
 
 dashboard().catch(e=>{signedIn(false);if(e.message!=='Sign in to manage shows.')notify(e.message)})
@@ -247,7 +280,7 @@ async function inbox(kind,offset=0){
   card.className='box request'
   card.innerHTML='<summary><strong>'+esc(d.name)+'</strong><span>'+esc(d.performance||d.occasion)+' · '+esc(d.city)+' · '+esc(d.date||'Next available')+'</span><b>'+esc(row.status)+'</b></summary>'+
   '<p>Received '+esc(new Date(row.created).toLocaleString())+'<br>Reference '+esc(row.id)+'</p><dl>'+
-  Object.entries(captions).filter(([k])=>d[k]).map(([k,title])=>'<dt>'+title+'</dt><dd>'+esc(d[k])+'</dd>').join('')+
+  Object.entries(captions).filter(([k])=>d[k]).map(([k,title])=>'<dt>'+title+'</dt><dd>'+esc(k==='time'&&/^\d\d:\d\d$/.test(d[k])?new Date('2000-01-01T'+d[k]+'Z').toLocaleTimeString('en-US',{timeZone:'UTC',hour12:true,hour:'numeric',minute:'2-digit'}):d[k])+'</dd>').join('')+
   '</dl><form><label>Request status<select>'+['New','Contacted','Confirmed','Declined'].map(v=>'<option '+(row.status===v?'selected':'')+'>'+v+'</option>').join('')+'</select></label><button class="btn hot">Update status</button></form><p role="status"></p>'
   card.querySelector('form').onsubmit=e=>{
    e.preventDefault()
