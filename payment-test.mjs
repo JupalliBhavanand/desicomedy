@@ -19,6 +19,11 @@ let claimed=false,failOnce=false
 global.fetch=async(url,opts)=>{
  if(url==='https://api.stripe.com/v1/checkout/sessions'){
   assert.equal(opts.body.get('mode'),'payment')
+  assert.equal(opts.headers['Stripe-Version'],'2026-12-16.endive')
+  assert.equal(opts.body.has('payment_method_types[0]'),false)
+  assert.equal(opts.body.get('allowed_payment_method_types[0]'),'card')
+  assert.equal(opts.body.get('metadata[buyer_name]'),'Test Buyer')
+  assert.equal(opts.body.get('metadata[buyer_phone]'),'+14155550123')
   assert.equal(opts.body.get('line_items[0][quantity]'),'1')
   assert.equal(opts.body.get('line_items[0][price_data][unit_amount]'),'500')
   assert.ok(opts.body.get('line_items[0][price_data][product_data][description]').includes(show.venue))
@@ -47,7 +52,7 @@ global.fetch=async(url,opts)=>{
 }
 await sync({...order},show)
 assert.equal(emails.length,0)
-const started=await sync({...order,session:null},show)
+const started=await sync({...order,session:null},show,true,{name:'Test Buyer',phone:'+14155550123'})
 assert.equal(started.url,'https://checkout.stripe.com/test')
 console.log('PASS mocked Stripe checkout creation and webhook verification')
 payment_status='paid';status='complete';amount_total=1

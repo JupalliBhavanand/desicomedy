@@ -1,3 +1,4 @@
+import Stripe from 'stripe'
 import {ticket} from './ticket.mjs'
 import {isIP} from 'node:net'
 import {eventDetails,upload,verifyEvent} from './event-details.mjs'
@@ -47,6 +48,13 @@ async function request(url,headers,body,method=body?'POST':'GET'){
  if(!response.ok){
  const info=await response.json().catch(()=>({}))
  if(info.message==='Sold out'||info.message==='Closed')fail(info.message,409)
+ if(new URL(url).hostname==='api.stripe.com'){
+  const {type,code,param}=info.error||{}
+  const ref=response.headers.get('request-id')
+  console.error('Stripe checkout',response.status,{type,code,param,ref})
+  const suffix=ref&&/^req_[a-zA-Z0-9]+$/.test(ref)?' Reference '+ref:''
+  fail('Payment could not continue. Request a new email code or contact the box office.'+suffix,502)
+ }
  console.error(new URL(url).hostname,response.status,info.code||info.error?.code)
  fail('Service unavailable. Please try again shortly.',503)
  }
@@ -54,7 +62,7 @@ async function request(url,headers,body,method=body?'POST':'GET'){
 }
 const db=(path,body,method)=>request(env.SUPABASE_URL+'/rest/v1/'+path,{apikey:env.SUPABASE_SECRET,...(env.SUPABASE_SECRET.startsWith('ey')?{Authorization:'Bearer '+env.SUPABASE_SECRET}:{}),'Content-Type':'application/json',Prefer:'return=representation'},body&&JSON.stringify(body),method)
 const mail=(to,subject,text,key,attachments)=>request('https://api.resend.com/emails',{Authorization:'Bearer '+env.RESEND_KEY,'Content-Type':'application/json','Idempotency-Key':key},JSON.stringify({from:env.FROM_EMAIL,to,subject,text,attachments}))
-const stripe=(path,params,key)=>request('https://api.stripe.com/v1/checkout/sessions'+path,{Authorization:'Bearer '+env.STRIPE_SECRET,...(params?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},params&&new URLSearchParams(params))
+const stripe=(path,params,key)=>request('https://api.stripe.com/v1/checkout/sessions'+path,{Authorization:'Bearer '+env.STRIPE_SECRET,'Stripe-Version':Stripe.API_VERSION,...(params?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},params&&new URLSearchParams(params))
 function format(s){return new Date(s.starts).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'full',timeStyle:'short'})+' ('+s.zone+')'}
 async function calendar(all=false){
  return db('event_calendar?info->>production=eq.true&'+(all?'':'starts=gt.'+encodeURIComponent(new Date().toISOString())+'&')+'order=starts.asc')
@@ -65,7 +73,7 @@ async function patch(o,values,where=''){
  return (await db('orders?id=eq.'+o.id+where,values,'PATCH'))[0]
 }
 const liveSession=id=>/^cs_live_[a-zA-Z0-9_]+$/.test(id)
-async function deliver(order,show){
+async function deliver(order,show,contact){
  if(!liveSession(order.session)||!order.stripe_payment||order.state!=='paid')fail('Unverified payment',409)
  const [o]=await db('rpc/claim_mail',{p_order:order.id})
  if(!o)return
@@ -79,7 +87,11 @@ async function deliver(order,show){
     const pdf=await ticket(o,s)
     await mail(o.email,'Your ticket | '+s.title,details+'\n\nYour PDF ticket is attached. Show the QR at entry. One admission only.\nManual code: '+o.code+'\nKeep this ticket private.\n\nDesi Comedy Live','buyer-'+o.id,
      [{filename:'DesiComedy-'+o.id.slice(0,8)+'.pdf',content:pdf.toString('base64')}])
-   }else await mail(env.NOTIFY_EMAIL||env.ADMIN_EMAIL,'Ticket sold | '+s.title,details+'\nBuyer: '+o.email+'\nOrder: '+o.id,'admin-'+o.id)
+   }else {
+    const buyer=contact??(await stripe('/'+o.session)).metadata
+    const extra=[buyer?.buyer_name,buyer?.buyer_phone].filter(Boolean).join(' / ')
+    await mail(env.NOTIFY_EMAIL||env.ADMIN_EMAIL,'Ticket sold | '+s.title,details+'\nBuyer: '+o.email+'\n'+extra+'\nOrder: '+o.id,'admin-'+o.id)
+   }
    await patch(o,{[field]:true})
   }catch{
    console.error('Mail retry pending',role,o.id)
@@ -87,13 +99,15 @@ async function deliver(order,show){
   }
  }
 }
-export async function sync(o,s,deferMail=false){
+export async function sync(o,s,deferMail=false,buyer){
  if(s?.info?.production!==true||(o.session&&!liveSession(o.session)))fail('Invalid order',409)
  if(o.state==='paid'){if(!deferMail)await deliver(o,s);return o}
  if(o.state!=='held')return o
  const expires=Math.floor(Date.parse(o.created)/1000)+2040
- if(!o.session&&Date.now()/1000>=expires-1800&&Date.now()/1000<=expires+60)return {state:'held'}
- if(!o.session&&Date.now()/1000>expires+60){
+ // Allow a margin for Stripe's 30-minute minimum. Recover lost responses before retrying.
+ const age=Date.now()/1000-Date.parse(o.created)/1000
+ if(!o.session&&age<300&&(!buyer||age>=210))return {state:'held'}
+ if(!o.session&&age>=300){
  // Recover lost create responses before deciding whether to release stock.
  let after='',match
  do{
@@ -106,7 +120,8 @@ export async function sync(o,s,deferMail=false){
  if(!o)return {}
  }
  const x=o.session?await stripe('/'+o.session):await stripe('',{
- mode:'payment','line_items[0][price_data][product_data][description]':format(s)+' - '+s.venue,'payment_method_types[0]':'card',customer_email:o.email,client_reference_id:o.id,
+ mode:'payment','line_items[0][price_data][product_data][description]':format(s)+' - '+s.venue,'allowed_payment_method_types[0]':'card',
+ 'metadata[buyer_name]':buyer.name,'metadata[buyer_phone]':buyer.phone,customer_email:o.email,client_reference_id:o.id,
  expires_at:String(expires),success_url:root+'/?order='+o.id,cancel_url:root+'/?cancelled=1#shows',
  'line_items[0][quantity]':'1','line_items[0][price_data][currency]':'usd',
  'line_items[0][price_data][unit_amount]':String(s.cents),'line_items[0][price_data][product_data][name]':s.title
@@ -124,17 +139,19 @@ export async function sync(o,s,deferMail=false){
  let paid=await db('rpc/settle',{p_order:o.id,p_session:x.id,p_payment:x.payment_intent,p_amount:x.amount_total,p_currency:x.currency})
  if(Array.isArray(paid))paid=paid[0]
  if(!paid||paid.state!=='paid')fail('Payment pending',503)
- if(!deferMail)await deliver(paid,s)
+ if(!deferMail)await deliver(paid,s,x.metadata||{})
  return paid
  }
  if(x.status==='expired'&&x.payment_status==='unpaid')return await patch(o,{state:'expired'},'&state=eq.held&session=eq.'+x.id)
  return {state:'held',url:x.url}
 }
-async function reserve(s,email){
+async function reserve(s,email,buyer,retry=true){
  let o=await db('rpc/reserve',{p_show:s.id,p_email:email})
  if(Array.isArray(o))o=o[0]
  if(o.state==='paid')fail('You already have a ticket. Check your email.',409)
- const result=await sync(o,s,true)
+ const result=await sync(o,s,true,buyer)
+ if(retry&&result?.state==='expired')return reserve(s,email,buyer,false)
+ if(result?.state==='held'&&!result.url)fail('Your previous checkout is still being checked. Request a new code in two minutes.',409)
  if(!result?.url||new URL(result.url).origin!=='https://checkout.stripe.com')fail('Checkout closed or processing. Check your email before retrying.',409)
  return {url:result.url}
 
@@ -230,11 +247,15 @@ async function api(path,b,req,res){
  checkId(b.id)
  const email=String(b.email).trim().toLowerCase()
  if(!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)||email.length>254)fail('Enter a valid email')
+ const name=typeof b.buyerName==='string'?b.buyerName.trim():''
+ const phone=typeof b.phone==='string'?b.phone.trim():''
+ if(!/\p{L}/u.test(name)||name.length>100||/\p{Cc}/u.test(name))fail('Enter your full name.')
+ if(!/^\+?[0-9 ().-]{7,32}$/.test(phone)||!/^\d{7,15}$/.test(phone.replace(/\D/g,'')))fail('Enter a valid phone number with 7 to 15 digits.')
  limit('book'+ip,40)
  const s=(await calendar()).find(x=>x.id===b.id)
  if(!s||!s.released||Date.parse(s.starts)<=Date.now()+2100000)fail('Sales closed',409)
  if(b.cents!==s.cents)fail('The price changed. Refresh checkout before continuing.',409)
- const key=email+'|'+s.id+'|'+s.cents
+ const key=digest(JSON.stringify([email,s.id,s.cents,name,phone])).toString('hex')
  if(!b.pin){
  await throttle('mail:'+ip,12);await throttle('verify:'+email,2);await throttle('hour:'+email,8,3600)
  const pin=String(randomInt(100000,1000000))
@@ -247,7 +268,7 @@ async function api(path,b,req,res){
  await throttle('challenge:'+key+nonce,5,600)
  if(!timingSafeEqual(digest(mac),digest(proof(key,expires,nonce,String(b.pin)))))fail('Check the code or request a new one.')
  await throttle('redeem:'+key+nonce,1,600)
- return reserve(s,email)
+ return reserve(s,email,{name,phone})
  }
  fail('Not found',404)
 }
@@ -311,6 +332,10 @@ export async function handle(req,res){
  if(path==='/api/admin/image')limit('img:'+ip,25)
  if(path==='/api/shows'&&req.method==='GET')limit('calendar:'+ip,60)
  if(path==='/api/status')limit('status:'+ip,50)
+ if(path==='/logo.png'){
+  res.setHeader('Content-Type','image/png')
+  res.end(readFileSync(new URL('./public/logo.png',import.meta.url)));return
+ }
  if(path==='/jsqr.js'){
   res.setHeader('Content-Type','text/javascript')
   res.setHeader('Cache-Control','public,max-age=86400')
