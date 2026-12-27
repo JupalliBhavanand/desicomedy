@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>Box office | Desi Comedy Live</title>
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css?v=6"><script type="module" src="/admin.js?v=6"></script><link rel="icon" type="image/png" href="/logo.png"></head>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css?v=6"><script type="module" src="/admin.js?v=7"></script><link rel="icon" type="image/png" href="/logo.png"></head>
 <body><header><div class="wrap bar"><a href="/" class="brand"><img src="/logo.png" alt="Desi Comedy Live" width="70" height="78" style="width:clamp(52px,6vw,70px);height:auto;display:block"></a><a href="/">View website ↗</a><button id="logout" hidden>Sign out</button></div></header>
 <main class="wrap">
 <p role="status" id="notice"></p>
@@ -23,8 +23,8 @@
 <label>Venue and full address<input name="venue" required maxlength="190"></label>
 <label>Start time <small id="zone"></small><input type="datetime-local" name="starts" required></label>
 <div class="pair"><label>Capacity<input name="capacity" required type="number" min="1" max="100000"></label>
-<label>Tickets on sale now<input name="released" required type="number" min="0" value="0"></label></div>
-<small>Enter 0 to list the show before tickets go on sale. You can release more later.</small>
+<label>Tickets released<input name="released" required type="number" min="0" value="0"></label></div>
+<small id="releaseHint">Enter 0 to list the show before tickets go on sale. You can release more later.</small>
 <label>Price per ticket (USD)<input name="price" type="number" step=".01" min=".50" max="999999.99" required></label>
 </fieldset>
 <label>Event description<textarea name="description" maxlength="3000" rows="5" placeholder="Lineup, language, age limits and what to expect"></textarea></label>

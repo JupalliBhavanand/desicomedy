@@ -60,9 +60,20 @@ async function details(){
  '</section><section class="box"><h3>Guest check-in</h3><form id="check"><label>Single-use code<input name="code" required autocomplete="off"></label><button class="btn black">Admit once</button></form></section></div>'+
  '<section class="box"><h3>Bookings</h3><div id="records">Loading…</div></section>'
  const editButton=document.createElement('button')
- editButton.className='btn black';editButton.textContent='Edit photos, description & schedule'
+ editButton.className='btn black';editButton.textContent='Edit show'
  editButton.onclick=()=>editor(s)
- $('details').querySelector('.metrics').before(editButton)
+ const remove=document.createElement('button')
+ remove.className='btn hot';remove.textContent='Delete show'
+ remove.onclick=()=>{
+  if(!confirm('Permanently delete "'+s.title+'" on '+stamp(s,s.starts)+'? This cannot be undone.'))return
+  run(remove,async()=>{
+   await call('delete-show',{id:s.id,revision:s.info?.revision??null,released:s.released})
+   await dashboard('');notify('Deleted '+s.title)
+  })
+ }
+ const actions=document.createElement('p')
+ actions.append(editButton,' ',remove)
+ $('details').querySelector('.metrics').before(actions)
  if($('release'))submit('release',async f=>{
   const amount=Number(f.amount)
   await call('release',{id:s.id,expected:s.released,amount})
@@ -161,12 +172,26 @@ function activity(item={}){
  $('agenda').append(row)
 }
 $('addTime').onclick=()=>activity()
+function localStart(s){
+ const d=new Date(s.starts)
+ return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
+}
+const initialHint=$('releaseHint').textContent
 function editor(s){
  editing=s||null
  $('create').reset()
  $('error').textContent=''
- $('core').hidden=$('core').disabled=!!s
- $('editor').querySelector('h3').textContent=s?'Edit event details':'Publish a show'
+ const fields=$('create').elements
+ fields.released.readOnly=!!s
+ fields.price.readOnly=!!s?.released
+ fields.capacity.min=Math.max(1,s?.released||0)
+ $('releaseHint').textContent=s?'Use Release tickets in the dashboard to increase inventory.'+(s.released?' Price is locked after release.':'')+' Changes do not email ticket holders.':initialHint
+ if(s){
+  for(const key of ['title','venue','capacity','released'])fields.namedItem(key).value=s[key]
+  fields.starts.value=localStart(s)
+  fields.price.value=(s.cents/100).toFixed(2)
+ }
+ $('editor').querySelector('h3').textContent=s?'Edit show':'Publish a show'
  $('saveEvent').textContent=s?'Save changes':'Publish show ↗'
  $('agendaNote').textContent=(s?s.title+' · '+stamp(s,s.starts)+' · '+s.zone:zone)+' · Activities use the show date and are sorted by time.'
  $('create').elements.description.value=s?.info?.description||''
@@ -183,14 +208,15 @@ submit('create',async f=>{
  const schedule=Array.from($('agenda').children,row=>({time:row.children[0].value,label:row.children[1].value.trim()}))
  const payload={description:f.description,schedule,images:[]}
  const target=editing
- if(target)payload.id=target.id
- else Object.assign(payload,{title:f.title.trim(),venue:f.venue.trim(),zone,starts:new Date(f.starts).toISOString(),capacity:Number(f.capacity),released:Number(f.released),cents:Math.round(Number(f.price)*100)})
+ if(target)Object.assign(payload,{id:target.id,revision:target.info?.revision??null})
+ const sameTime=target&&f.starts===localStart(target)
+ Object.assign(payload,{title:f.title.trim(),venue:f.venue.trim(),zone:sameTime?target.zone:zone,starts:sameTime?target.starts:new Date(f.starts).toISOString(),capacity:Number(f.capacity),released:Number(f.released),cents:Math.round(Number(f.price)*100)})
  const pending=[...photos]
  for(const p of pending)payload.images.push(await sendPhoto(p))
  if(!$('editor').open||target!==editing)return
- const {id}=await call(target?'event-details':'show',payload)
+ const {id}=await call(target?'update-show':'show',payload)
  $('editor').close()
- await inbox('shows');await dashboard(id);notify((target?'Updated · ':'Published · ')+(target?.title||f.title))
+ await inbox('shows');await dashboard(id);notify((target?'Updated · ':'Published · ')+payload.title)
 })
 
 dashboard().catch(e=>{signedIn(false);if(e.message!=='Sign in to manage shows.')notify(e.message)})
