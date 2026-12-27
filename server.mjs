@@ -47,6 +47,7 @@ async function request(url,headers,body,method=body?'POST':'GET'){
  const response=await fetch(url,{headers,method,redirect:'error',body,signal:AbortSignal.timeout(12000)})
  if(!response.ok){
  const info=await response.json().catch(()=>({}))
+ if(method==='DELETE'&&info.code==='23503')fail('Shows with booking history, including expired reservations, cannot be deleted.',409)
  if(info.message==='Sold out'||info.message==='Closed')fail(info.message,409)
  if(new URL(url).hostname==='api.stripe.com'){
   const {type,code,param}=info.error||{}
@@ -210,14 +211,45 @@ async function api(path,b,req,res){
   if(s.released!==expected)fail('Inventory changed. Refresh before releasing more tickets.',409)
   if(!Number.isInteger(amount)||amount<1||expected+amount>s.capacity)fail('Check the number of tickets available to release.')
   const released=expected+amount
-  if(!(await db('shows?id=eq.'+s.id+'&released=eq.'+expected,{released},'PATCH')).length)fail('Inventory changed. Refresh.',409)
+  if(!(await db('shows?id=eq.'+s.id+'&capacity=gte.'+released+'&released=eq.'+expected,{released},'PATCH')).length)fail('Inventory changed. Refresh.',409)
   return {released}
  }
  if(path==='/api/admin/event-details'){
   checkId(b.id)
   const changes=eventDetails(b,fail)
+  changes.info.revision=randomUUID()
   if(!(await db('shows?info->>production=eq.true&id=eq.'+b.id,changes,'PATCH')).length)fail('Unknown show',404)
   return {id:b.id}
+ }
+ if(path==='/api/admin/delete-show'||path==='/api/admin/update-show'){
+  checkId(b.id)
+  const [old]=await db('event_calendar?info->>production=eq.true&id=eq.'+b.id)
+  if(!old)fail('Show no longer exists. Refresh the dashboard.',404)
+  const version=old.info.revision??null
+  const conflict=()=>fail('Show changed. Refresh the dashboard before trying again.',409)
+  if(version!==b.revision||old.released!==b.released)conflict()
+  if(version!==null)checkId(version)
+  const where='shows?info->>production=eq.true&id=eq.'+old.id+'&released=eq.'+old.released+'&info->>revision='+(version?'eq.'+version:'is.null')
+  if(path==='/api/admin/delete-show'){
+   if(old.sold||old.remaining<old.released)fail('Cannot delete a show with paid tickets or active reservations.',409)
+   // The orders foreign key protects historical orders and concurrent checkouts.
+   if(!(await db(where,undefined,'DELETE')).length)conflict()
+   return {ok:true}
+  }
+  const {title,venue,capacity,cents,starts,zone}=b
+  if(typeof title!=='string'||!title.trim()||title.length>150||typeof venue!=='string'||!venue.trim()||venue.length>190)fail('Check the show title and venue.')
+  if(!Number.isInteger(capacity)||capacity<Math.max(1,old.released)||capacity>100000)fail('Capacity must cover all released tickets.')
+  if(!Number.isInteger(cents)||cents<50||cents>99999999)fail('Invalid ticket price.')
+  if(old.released&&cents!==old.cents)fail('Price is locked after ticket release.',409)
+  if(typeof starts!=='string'||typeof zone!=='string'||!zone||zone.length>100)fail('Check start time and time zone.')
+  const changed=Date.parse(starts)!==Date.parse(old.starts)||zone!==old.zone
+  if(changed&&!(Date.parse(starts)>Date.now()+2100000))fail('New start time must be over 35 minutes away.')
+  try{format({starts,zone})}catch{fail('Invalid time zone')}
+  const changes=eventDetails(b,fail)
+  changes.info={...old.info,...changes.info,revision:randomUUID()}
+  Object.assign(changes,{title:title.trim(),venue:venue.trim(),capacity,cents,starts:new Date(starts).toISOString(),zone})
+  if(!(await db(where,changes,'PATCH')).length)conflict()
+  return {id:old.id}
  }
  if(path==='/api/admin/show'){
  const {title,venue,starts,zone,capacity,cents,poster=''}=b
@@ -369,7 +401,7 @@ export async function handle(req,res){
  if(path.startsWith('/api/')){
  let body=''
  req.setEncoding('utf8')
- for await(const chunk of req){body+=chunk;if(body.length>(['/api/admin/show','/api/admin/event-details'].includes(path)?24000:5000))fail('Request too large',413)}
+ for await(const chunk of req){body+=chunk;if(body.length>(['/api/admin/show','/api/admin/event-details','/api/admin/update-show'].includes(path)?24000:5000))fail('Request too large',413)}
  res.end(JSON.stringify(await api(path,body?JSON.parse(body):{},req,res)));return
  }
  // Vercel serves public/ from its CDN, outside the function filesystem.
