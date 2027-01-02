@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto'
+import {randomUUID,createHmac} from 'node:crypto'
 
 const fields={name:100,email:254,phone:35,city:160,date:10,notes:1200}
 const variants={
@@ -27,13 +27,44 @@ function validate(b,fail){
 }
 
 export async function requests(path,b,{db,fail,checkId}){
+ // The existing inbox accepts two physical kinds. Isolate community rows by
+ // a server-assigned channel and exclude them from private event queries.
+ const community=['newsletter','giveaway'].includes(b.kind)
+ if(path==='join'){
+  if(!community)fail('Choose a valid form.')
+  const email=typeof b.email==='string'?b.email.trim().toLowerCase():''
+  if(email.length>254||!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email))fail('Enter a valid email address.')
+  const details={channel:b.kind,email}
+  if(b.kind==='giveaway'){
+   const name=typeof b.name==='string'?b.name.trim().replace(/\s+/g,' '):''
+   const phone=typeof b.phone==='string'?b.phone.trim():''
+   if(!/^\p{L}[\p{L}\p{M} .'\u2019-]{0,99}$/u.test(name))fail('Enter your name.')
+   if(phone.length>35||!/^\+?[() .\d-]+$/.test(phone)||!/^\d{7,15}$/.test(phone.replace(/\D/g,'')))fail('Enter a valid mobile number.')
+   const parts=name.split(' ')
+   Object.assign(details,{name,phone,display:parts[0]+(parts.length>1?' '+Array.from(parts.at(-1))[0]+'.':'')})
+  }
+  // Atomic duplicate protection without exposing a subscriber lookup.
+  const hex=createHmac('sha256',process.env.SUPABASE_SECRET).update('community-v1:'+b.kind+':'+email).digest('hex')
+  const id=[hex.slice(0,8),hex.slice(8,12),'8'+hex.slice(13,16),'a'+hex.slice(17,20),hex.slice(20,32)].join('-')
+  try{
+   const [saved]=await db('event_requests',{id,kind:'private',details,status:'New'})
+   if(saved?.id!==id)fail('Could not confirm your submission. Try again.',503)
+  }catch(e){if(e.status!==409||e.message!=='Already registered')throw e}
+  return {ok:true}
+ }
+ if(path==='winners'){
+  const rows=await db('event_requests?kind=eq.private&details->>channel=eq.giveaway&status=eq.Confirmed&select=display:details->>display&order=created.desc')
+  return {winners:rows.map(row=>row.display).filter(v=>typeof v==='string'&&v.length>0)}
+ }
  if(path==='status'){
   checkId(b.id)
   if(!['New','Contacted','Confirmed','Declined'].includes(b.status))fail('Invalid status')
-  if(!(await db('event_requests?id=eq.'+b.id,{status:b.status},'PATCH')).length)fail('Request not found',404)
+  if(b.kind==='giveaway'&&!['Confirmed','New'].includes(b.status))fail('Invalid winner status')
+  const filter=b.kind==='giveaway'?'&details->>channel=eq.giveaway':'&details->>channel=is.null'
+  if(!(await db('event_requests?id=eq.'+b.id+filter,{status:b.status},'PATCH')).length)fail('Request not found',404)
   return {ok:true}
  }
- if(!['mic','private'].includes(b.kind))fail('Choose a request type.')
+ if(!(community&&path==='list')&&!['mic','private'].includes(b.kind))fail('Choose a request type.')
  if(path==='submit'){
   const record={id:randomUUID(),kind:b.kind,details:validate(b,fail),created:new Date().toISOString(),status:'New'}
   const saved=await db('event_requests',record)
@@ -46,6 +77,7 @@ export async function requests(path,b,{db,fail,checkId}){
  }
  const offset=b.offset??0
  if(!Number.isSafeInteger(offset)||offset<0)fail('Invalid page')
- const rows=await db('event_requests?kind=eq.'+b.kind+'&order=created.desc,id.desc&limit=21&offset='+offset)
+ const filter=community?'private&details->>channel=eq.'+b.kind:b.kind+'&details->>channel=is.null'
+ const rows=await db('event_requests?kind=eq.'+filter+'&order=created.desc,id.desc&limit=21&offset='+offset)
  return {rows:rows.slice(0,20),more:rows.length>20}
 }
