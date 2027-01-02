@@ -1,6 +1,7 @@
 import {isIP} from 'node:net'
 import {eventDetails,upload} from './event-details.mjs'
 import {createServer} from 'node:http'
+import {trash} from './trash.mjs'
 import {publications} from './publications.mjs'
 import {requests} from './requests.mjs'
 import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto'
@@ -46,6 +47,7 @@ async function request(url,headers,body,method=body?'POST':'GET'){
  const response=await fetch(url,{headers,method,redirect:'error',body,signal:AbortSignal.timeout(12000)})
  if(!response.ok){
  const info=await response.json().catch(()=>({}))
+ if(info.code==='23505'&&method==='PATCH'&&url.includes('/event_requests?'))fail('This email has registered again. The newer record is already active.',409)
  if(info.code==='23505'&&url.endsWith('/event_requests'))fail('Already registered',409)
  console.error(new URL(url).hostname,response.status,info.code||info.error?.code)
  fail('Service unavailable. Please try again shortly.',503)
@@ -62,7 +64,7 @@ function ticketLink(value){
 }
 function format(s){return new Date(s.starts).toLocaleString('en-US',{timeZone:s.zone,dateStyle:'full',timeStyle:'short',hour12:true})+' ('+s.zone+')'}
 async function calendar(all=false){
- const rows=await db('event_calendar?info->>production=eq.true&'+(all?'':'starts=gt.'+encodeURIComponent(new Date().toISOString())+'&')+'order=starts.asc')
+ const rows=await db('event_calendar?info->>production=eq.true&info->>deletedAt=is.null&'+(all?'':'starts=gt.'+encodeURIComponent(new Date().toISOString())+'&')+'order=starts.asc')
  return all?rows:rows.filter(s=>!s.info?.archived)
 
 }
@@ -104,6 +106,7 @@ async function api(path,b,req,res){
  if(req.headers.origin&&req.headers.origin!=='https://'+req.headers.host)fail('Invalid origin',403)
  const result=authenticate(path,b,req,res)
  if(result)return result
+ if(path==='/api/admin/trash')return trash(b,requestContext)
  if(path==='/api/admin/publications')return publications('list',b,requestContext)
  if(path==='/api/admin/publish')return publications('save',b,requestContext)
  if(path==='/api/admin/requests')return requests('list',b,requestContext)
@@ -118,13 +121,13 @@ async function api(path,b,req,res){
  }
  if(['/api/admin/delete-show','/api/admin/restore-show','/api/admin/update-show'].includes(path)){
   checkId(b.id)
-  const [old]=await db('event_calendar?info->>production=eq.true&id=eq.'+b.id)
+  const [old]=await db('event_calendar?info->>production=eq.true&info->>deletedAt=is.null&id=eq.'+b.id)
   if(!old)fail('Show no longer exists. Refresh the dashboard.',404)
   const version=old.info.revision??null
   const conflict=()=>fail('Show changed. Refresh the dashboard before trying again.',409)
   if(version!==b.revision)conflict()
   if(version!==null)checkId(version)
-  const where='shows?info->>production=eq.true&id=eq.'+old.id+'&released=eq.'+old.released+'&info->>revision='+(version?'eq.'+version:'is.null')
+  const where='shows?info->>production=eq.true&info->>deletedAt=is.null&id=eq.'+old.id+'&released=eq.'+old.released+'&info->>revision='+(version?'eq.'+version:'is.null')
   if(path!=='/api/admin/update-show'){
    // Keep the production flag and order references for existing checkouts and check-in.
    const archived=path==='/api/admin/delete-show'

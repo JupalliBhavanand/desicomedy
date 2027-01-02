@@ -8,7 +8,7 @@ const records=[{id:entry,status:'New',details:{channel:'giveaway',display:'Asha 
 async function db(path,data){
  if(path==='event_requests'){records.push(data);return [data]}
  const params=new URL('https://example.org/'+path).searchParams
- const results=records.filter(row=>['id','status','details->>channel','details->>revision'].every(key=>!params.has(key)||params.get(key)==='eq.'+(key.includes('->>')?row.details[key.split('->>')[1]]:row[key])))
+ const results=records.filter(row=>['id','status','details->>channel','details->>revision'].every(key=>!params.has(key)||params.get(key)===(key==='details->>revision'&&!row.details.revision?'is.null':'eq.'+(key.includes('->>')?row.details[key.split('->>')[1]]:row[key]))))
  if(data)results.forEach(row=>Object.assign(row,data))
  return results.map(r=>r.details.channel==='giveaway'?{...r,...r.details}:r)
 }

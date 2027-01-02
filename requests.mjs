@@ -53,7 +53,7 @@ export async function requests(path,b,{db,fail,checkId}){
   return {ok:true}
  }
  if(path==='winners'){
-  const rows=await db('event_requests?kind=eq.private&details->>channel=eq.giveaway&status=eq.Confirmed&select=display:details->>display&order=created.desc')
+  const rows=await db('event_requests?kind=eq.private&details->>channel=eq.giveaway&details->>deletedAt=is.null&status=eq.Confirmed&select=display:details->>display&order=created.desc')
   return {winners:rows.map(row=>row.display).filter(v=>typeof v==='string'&&v.length>0)}
  }
  if(path==='status'){
@@ -61,7 +61,7 @@ export async function requests(path,b,{db,fail,checkId}){
   if(!['New','Contacted','Confirmed','Declined'].includes(b.status))fail('Invalid status')
   if(b.kind==='giveaway'&&!['Confirmed','New'].includes(b.status))fail('Invalid winner status')
   const filter=b.kind==='giveaway'?'&details->>channel=eq.giveaway':'&details->>channel=is.null'
-  if(!(await db('event_requests?id=eq.'+b.id+filter,{status:b.status},'PATCH')).length)fail('Request not found',404)
+  if(!(await db('event_requests?details->>deletedAt=is.null&id=eq.'+b.id+filter,{status:b.status},'PATCH')).length)fail('Request not found',404)
   return {ok:true}
  }
  if(!(community&&path==='list')&&!['mic','private'].includes(b.kind))fail('Choose a request type.')
@@ -78,6 +78,6 @@ export async function requests(path,b,{db,fail,checkId}){
  const offset=b.offset??0
  if(!Number.isSafeInteger(offset)||offset<0)fail('Invalid page')
  const filter=community?'private&details->>channel=eq.'+b.kind:b.kind+'&details->>channel=is.null'
- const rows=await db('event_requests?kind=eq.'+filter+'&order=created.desc,id.desc&limit=21&offset='+offset)
+ const rows=await db('event_requests?details->>deletedAt=is.null&kind=eq.'+filter+'&order=created.desc,id.desc&limit=21&offset='+offset)
  return {rows:rows.slice(0,20),more:rows.length>20}
 }

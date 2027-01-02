@@ -5,8 +5,8 @@ export async function publications(action,b,{db,fail,checkId}){
  const type=b.type
  if(!['issue','album','winner'].includes(type))fail('Unknown publication type.')
  const channel='post_'+type
- const filter='event_requests?kind=eq.private&details->>channel=eq.'+channel
- const draw='event_requests?kind=eq.private&details->>channel=eq.giveaway'
+ const filter='event_requests?details->>deletedAt=is.null&kind=eq.private&details->>channel=eq.'+channel
+ const draw='event_requests?details->>deletedAt=is.null&kind=eq.private&details->>channel=eq.giveaway'
  const imageBase=process.env.SUPABASE_URL+'/storage/v1/object/public/dcl-event-images/'
  if(action==='feed'){
   const rows=await db(filter+'&status=eq.Confirmed&select=details&order=details->>published.desc')
@@ -20,6 +20,10 @@ export async function publications(action,b,{db,fail,checkId}){
  }
  if(action==='list'){
   const rows=await db(filter+'&select=id,status,details&order=created.desc')
+  if(type==='winner'){
+   const entries=await db(draw+'&status=eq.Confirmed&select=id,status,details&order=created.desc')
+   for(const {id,status,details:d} of entries)rows.push({id,status,linked:true,details:{title:d.display,images:d.photo?[d.photo]:[],body:d.award||'',revision:d.revision}})
+  }
   return {rows}
  }
  const live=b.live
@@ -39,8 +43,11 @@ export async function publications(action,b,{db,fail,checkId}){
   const path=draw+'&id=eq.'+b.entry
   const [entry]=await db(path)
   if(!entry)fail('Entry not found.',404)
-  const details={...entry.details,photo:images[0]||'',award:body,published:live?now:null}
-  if(!(await db(path,{details,status},'PATCH')).length)fail('Could not update winner.',409)
+  const details={...entry.details,revision:randomUUID(),photo:images[0]||'',award:body,published:live?now:null}
+  delete details.winnerDeletedAt
+  const version=entry.details.revision
+  const guard='&details->>revision='+(version?'eq.'+version:'is.null')
+  if(!(await db(path+guard,{details,status},'PATCH')).length)fail('Could not update winner.',409)
   return {ok:true}
  }
  const details={channel,title,body,images,revision:randomUUID(),published:live?now:null}
