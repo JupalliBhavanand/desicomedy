@@ -1,3 +1,4 @@
+import {publisher} from './publishing.js'
 import {mountScanner,stopScanner} from './scanner.js'
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -9,7 +10,7 @@ function signedIn(ok){
  if(ok)$('access').close()
  $('desk').hidden=$('logout').hidden=!ok
  if(!ok){
-  archived=false;revision++;inbox('shows');shows=[];$('editor').close();$('event').replaceChildren();$('details').replaceChildren()
+  $('composer').close();archived=false;revision++;inbox('shows');shows=[];$('editor').close();$('event').replaceChildren();$('details').replaceChildren()
   $('login').reset();$('create').reset();$('notice').textContent=''
  }
 }
@@ -245,6 +246,7 @@ submit('create',async f=>{
 dashboard().catch(e=>{signedIn(false);if(e.message!=='Sign in to manage shows.')notify(e.message)})
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 
+const publishing=publisher({call,sendPhoto,inbox,run,notify})
 let inboxVersion=0
 const captions={name:'Full name',email:'Email',phone:'Phone',city:'City',date:'Preferred date',time:'Venue local time',occasion:'Occasion',guests:'Guests',venue:'Venue',budget:'Budget (USD)',performance:'Performance',experience:'Experience',profile:'Social link',notes:'Notes'}
 async function inbox(kind,offset=0){
@@ -256,6 +258,7 @@ async function inbox(kind,offset=0){
  area.replaceChildren()
  for(const btn of $('sections').children)btn.setAttribute('aria-pressed',String(btn.dataset.kind===kind))
  if(kind==='shows')return
+ if(['album','issue','winner'].includes(kind))return publishing.list(kind,area,()=>version===inboxVersion)
  const heading=document.createElement('div')
  heading.className='heading'
  heading.innerHTML='<h3>'+({mic:'Open mic registrations',private:'Private event requests',newsletter:'Newsletter subscribers',giveaway:'Giveaway entries'}[kind])+'</h3><button class="btn black">Refresh</button>'
@@ -272,15 +275,7 @@ async function inbox(kind,offset=0){
    const winner=row.status==='Confirmed'
    card.innerHTML='<summary><strong>'+esc(d.name||d.email)+'</strong><span>'+esc(new Date(row.created).toLocaleDateString('en-US'))+'</span><b>'+(winner?'Published winner':'')+'</b></summary><p>'+esc(d.email)+(d.phone?' &middot; '+esc(d.phone):'')+'</p>'
    if(kind==='giveaway'){
-    const btn=document.createElement('button')
-    btn.className='btn black'
-    btn.textContent=winner?'Unpublish winner':'Publish winner'
-    btn.onclick=()=>run(btn,async()=>{
-     if(!confirm((winner?'Remove from the winners page? ':'Publish this name on the winners page? ')+d.display))return
-     await call('request-status',{kind,id:row.id,status:winner?'New':'Confirmed'})
-     await inbox(kind,offset)
-    })
-    card.append(btn)
+    publishing.entry(card,row,offset)
    }
    area.append(card)
    continue

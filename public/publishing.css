@@ -1,0 +1,37 @@
+#composer{width:min(94%,710px);padding:clamp(16px,4vw,32px)}
+#composer form{margin:0}
+#composer .heading{margin:0;flex-wrap:nowrap}
+#composer h3,.postButtons h3{font-size:clamp(28px,4vw,42px)}
+#composer textarea{resize:vertical;min-width:0;width:100%;padding:12px;font:inherit;color:inherit;background:#fffaf0;border:1px solid;border-radius:12px}
+#composer input{max-width:100%;min-width:0}
+#composer #permission{width:auto;display:inline;margin-right:6px}
+#rights{display:block}
+#dismissPost,.dismissView{font-size:32px;line-height:1}
+#postStatus{margin:0;font-size:15px}
+.postButtons{display:flex;align-items:center;gap:14px;flex-wrap:wrap;overflow-wrap:anywhere}
+.postButtons :is(h3,strong){margin-right:auto}
+.postButtons .btn{padding:12px 18px}
+.postButtons img{width:80px;height:68px;object-fit:cover;border-radius:10px}
+#postThumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:12px}
+#postThumbs img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px}
+#postThumbs button{font-size:13px;text-decoration:underline;display:block;padding:4px}
+#postThumbs button:disabled{text-decoration:none}
+#issues{border-top:2px dashed;padding:50px 0 80px}
+#issues h2{font-size:clamp(44px,6vw,84px)}
+#albums{margin:0 0 42px}
+#albums h3{font-size:clamp(32px,4vw,56px)}
+.postGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:24px;margin-top:24px}
+.postCard{display:flex;flex-direction:column;text-align:left;overflow:hidden;background:var(--paper);color:var(--ink);border:2px solid var(--ink);box-shadow:5px 5px var(--ink);border-radius:20px;overflow-wrap:anywhere;padding:0 0 20px}
+button.postCard:hover{box-shadow:5px 5px var(--red)}
+.postCard img{width:100%;aspect-ratio:3/2;object-fit:cover}
+.postCard small{background:#ffc448;border-radius:32px;margin:20px 18px 8px;padding:6px 12px;font-weight:bold}
+.postCard strong{font:400 30px/1.15 var(--display);text-transform:uppercase;margin:6px 18px 16px;max-width:calc(100% - 36px)}
+.postCard span{margin:auto 18px 0;max-width:calc(100% - 36px);white-space:pre-line}
+#winners .postCard img{aspect-ratio:1;object-position:50% 30%}
+.postView{width:min(94%,880px);padding:clamp(18px,4vw,36px);overflow-wrap:anywhere}
+.postView h3{font-size:clamp(28px,4vw,44px);margin:0 44px 18px 0}
+.postView img{display:block;width:100%;max-height:58vh;object-fit:contain;touch-action:pan-y pinch-zoom}
+.postView p{white-space:pre-wrap;line-height:1.65;font-weight:500}
+.dismissView{float:right;position:sticky;top:0;background:var(--paper);border-radius:50%;width:38px;height:38px}
+.postPager{display:flex;justify-content:center;gap:24px;align-items:center;margin-top:16px}
+.postPager button{border:2px solid;border-radius:50%;width:46px;height:46px;font-size:22px}

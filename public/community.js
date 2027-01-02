@@ -15,18 +15,3 @@ form.onsubmit=async event=>{
  }catch{result.textContent='We couldn’t confirm your submission. Please try again.'}
  finally{button.disabled=false}
 }
-async function winners(){
- const state=document.getElementById('state')
- try{
-  const response=await fetch('/api/winners',{cache:'no-store'})
-  if(!response.ok)throw Error()
-  const data=await response.json()
-  state.textContent=data.winners.length?'':'No winners announced yet. Check back here after the draw.'
-  for(const name of data.winners){
-   const item=document.createElement('li')
-   item.textContent=name
-   document.getElementById('list').append(item)
-  }
- }catch{state.textContent='Couldn’t load winners. Please refresh to try again.'}
-}
-if(kind==='giveaway')winners()

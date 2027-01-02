@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>Event studio | Desi Comedy Live</title>
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css?v=8"><script type="module" src="/admin.js?v=11"></script><link rel="icon" type="image/png" href="/logo.png"><style>#access{padding:0;border:none;background:transparent}#access #login{margin:10px}#accessError{color:#9a2300}#details a{overflow-wrap:anywhere;text-decoration:underline}</style></head>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css?v=8"><script type="module" src="/admin.js?v=12"></script><link rel="icon" type="image/png" href="/logo.png"><style>#access{padding:0;border:none;background:transparent}#access #login{margin:10px}#accessError{color:#9a2300}#details a{overflow-wrap:anywhere;text-decoration:underline}</style><link rel="stylesheet" href="/publishing.css"></head>
 <body><header><div class="wrap bar"><a href="/" class="brand"><img src="/logo.png" alt="Desi Comedy Live" width="70" height="78" style="width:clamp(52px,6vw,70px);height:auto;display:block"></a><a href="/">View website ↗</a><button id="logout" hidden>Sign out</button></div></header>
 <main class="wrap">
 <p role="status" id="notice"></p>
@@ -14,7 +14,7 @@
 <section id="desk" hidden>
 <div class="heading"><h2>Event studio<span>.</span></h2><button id="new" class="btn hot">+ New show</button></div>
 <p id="mode"></p>
-<div id="sections"><button data-kind="shows" aria-pressed="true">Shows</button><button data-kind="mic">Open mic</button><button data-kind="private">Private events</button><button data-kind="giveaway">Giveaway entries</button><button data-kind="newsletter">Newsletter subscribers</button></div><section id="inbox" hidden></section><div id="showDesk"><button class="btn black" id="archiveToggle" type="button">Archived shows</button><div class="toolbar"><select id="event" aria-label="Choose a show"></select><button id="refresh" class="btn black">Refresh</button></div>
+<div id="sections"><button data-kind="shows" aria-pressed="true">Shows</button><button data-kind="issue">Newsletters</button><button data-kind="winner">Winners</button><button data-kind="album">Past shows</button><button data-kind="mic">Open mic</button><button data-kind="private">Private events</button><button data-kind="giveaway">Giveaway entries</button><button data-kind="newsletter">Newsletter subscribers</button></div><section id="inbox" hidden></section><div id="showDesk"><button class="btn black" id="archiveToggle" type="button">Archived shows</button><div class="toolbar"><select id="event" aria-label="Choose a show"></select><button id="refresh" class="btn black">Refresh</button></div>
 <div id="details"></div></div>
 </section></main>
 <dialog id="editor"><button id="close" aria-label="Close">×</button>
@@ -34,4 +34,16 @@
 <fieldset><legend>Schedule</legend><small id="agendaNote">Use local times on the show date. Entries are sorted by time.</small>
 <div id="agenda"></div><button class="btn black" type="button" id="addTime">+ Add activity</button></fieldset>
 <p id="error" role="alert"></p>
-<button id="saveEvent" type="submit" class="btn hot">Publish show ↗</button></form></dialog></body></html>
+<button id="saveEvent" type="submit" class="btn hot">Publish show ↗</button></form></dialog><dialog id="composer" aria-labelledby="composerHeading">
+<form id="postForm">
+<div class="heading"><h3 id="composerHeading"></h3><button type="button" id="dismissPost" aria-label="Close editor">&#215;</button></div>
+<label><span id="labelTitle"></span><input id="postTitle" maxlength="150" required></label>
+<label><span id="labelBody"></span><textarea id="postBody" rows="5"></textarea></label>
+<label id="rights" hidden><input type="checkbox" id="permission"> I have permission to publish this winner’s photo.</label>
+<label><span id="labelImages"></span><input id="postFiles" type="file" accept="image/jpeg,image/png,image/webp"></label>
+<small id="fileHelp"></small>
+<div id="postThumbs"></div>
+<small>Saving uploads images to public storage. Unpublished items are hidden from the website, but direct photo links remain accessible.</small>
+<p id="postStatus" role="status"></p>
+<div class="postButtons"><button id="putLive" class="btn hot" type="submit">Publish</button><button id="draft" class="btn black" type="submit">Save draft</button></div>
+</form></dialog></body></html>
