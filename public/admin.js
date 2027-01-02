@@ -1,4 +1,4 @@
-import {publisher} from './publishing.js'
+import {publisher} from './publishing.js?v=13'
 import {mountScanner,stopScanner} from './scanner.js'
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -64,7 +64,7 @@ async function details(){
  editButton.className='btn black';editButton.textContent='Edit show'
  editButton.onclick=()=>editor(s)
  const remove=document.createElement('button')
- remove.className='btn hot';remove.textContent=archived?'Restore show':'Delete show'
+ remove.className='btn hot';remove.textContent=archived?'Restore show':'Archive show'
  remove.onclick=()=>{
   const restore=archived
   const message=restore?'Restore this show and its ticket link?':'Remove this show from sale and move it to Archived shows? This does not cancel tickets or change the external listing.'
@@ -77,7 +77,7 @@ async function details(){
  }
  const actions=document.createElement('p')
  if(!archived)actions.append(editButton,' ')
- actions.append(remove)
+ actions.append(remove,deleteButton('show',s,s.title+' - '+stamp(s,s.starts)))
  $('controls').append(actions)
  if(!legacy)return
  mountScanner($('check'),notify)
@@ -246,7 +246,54 @@ submit('create',async f=>{
 dashboard().catch(e=>{signedIn(false);if(e.message!=='Sign in to manage shows.')notify(e.message)})
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 
-const publishing=publisher({call,sendPhoto,inbox,run,notify})
+const publishing=publisher({call,sendPhoto,inbox,run,notify,deleteButton})
+const itemLabels={show:'show',issue:'newsletter',album:'album',winner:'winner',award:'winner',mic:'open mic request',private:'private event request',newsletter:'subscriber',giveaway:'giveaway entry'}
+function deleteButton(kind,row,title,offset=0){
+ const button=document.createElement('button')
+ button.type='button'
+ button.className='btn removeItem'
+ button.textContent='Delete '+itemLabels[kind]
+ const linked=kind==='giveaway'&&row.status==='Confirmed'
+ const note=kind==='show'?'External bookings and past ticket records stay intact.':
+  kind==='award'?'The giveaway entry will stay in your inbox.':
+  linked?'This also removes the published winner announcement.':
+  kind==='album'?'The entire album will be hidden. Uploaded files remain in storage.':
+  kind==='newsletter'?'This address will leave the subscriber list.':'You can restore it from Trash.'
+ button.onclick=()=>{
+  if(!confirm('Move '+itemLabels[kind]+' “'+title+'” to Trash?\n\n'+note))return
+  run(button,async()=>{
+   await call('trash',{action:'delete',kind,id:row.id,revision:(row.info||row.details)?.revision??null})
+   if(kind==='show')await dashboard('')
+   else await inbox(kind==='award'?(row.linked?'winner':'giveaway'):kind,offset)
+   notify('Moved to Trash. You can restore it from the Trash tab.')
+  })
+ }
+ return button
+}
+async function trashList(area,version){
+ area.innerHTML='<h3>Trash</h3><p>Restore an item to its previous state. Previously published content will be visible again.</p>'
+ const {rows}=await call('trash',{action:'list'})
+ if(version!==inboxVersion)return
+ if(!rows.length)area.insertAdjacentHTML('beforeend','<p>Trash is empty.</p>')
+ for(const row of rows){
+  const card=document.createElement('article')
+  card.className='box postButtons'
+  const label=document.createElement('strong'),date=document.createElement('span'),restore=document.createElement('button')
+  label.textContent=itemLabels[row.kind]+' · '+row.title
+  date.textContent=new Date(row.deletedAt).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short',hour12:true})
+  restore.type='button';restore.className='btn black';restore.textContent='Restore'
+  restore.onclick=()=>{
+   if(!confirm('Restore “'+row.title+'”? Previously published content will appear on the website again.'))return
+   run(restore,async()=>{
+    await call('trash',{action:'restore',id:row.id,kind:row.kind,revision:row.revision})
+    if(row.kind==='show')await dashboard('')
+    await inbox('trash')
+    notify(row.archived?'Restored to Archived shows.':'Restored '+row.title)
+   })
+  }
+  card.append(label,date,restore);area.append(card)
+ }
+}
 let inboxVersion=0
 const captions={name:'Full name',email:'Email',phone:'Phone',city:'City',date:'Preferred date',time:'Venue local time',occasion:'Occasion',guests:'Guests',venue:'Venue',budget:'Budget (USD)',performance:'Performance',experience:'Experience',profile:'Social link',notes:'Notes'}
 async function inbox(kind,offset=0){
@@ -258,6 +305,7 @@ async function inbox(kind,offset=0){
  area.replaceChildren()
  for(const btn of $('sections').children)btn.setAttribute('aria-pressed',String(btn.dataset.kind===kind))
  if(kind==='shows')return
+ if(kind==='trash')return trashList(area,version)
  if(['album','issue','winner'].includes(kind))return publishing.list(kind,area,()=>version===inboxVersion)
  const heading=document.createElement('div')
  heading.className='heading'
@@ -267,6 +315,7 @@ async function inbox(kind,offset=0){
  area.append(heading)
  const {rows,more}=await call('requests',{kind,offset})
  if(version!==inboxVersion)return
+ if(!rows.length&&offset)return inbox(kind,Math.max(0,offset-20))
  if(!rows.length)area.insertAdjacentHTML('beforeend','<p>No requests yet.</p>')
  for(const row of rows){
   const d=row.details,card=document.createElement('details')
@@ -277,6 +326,7 @@ async function inbox(kind,offset=0){
    if(kind==='giveaway'){
     publishing.entry(card,row,offset)
    }
+   card.append(deleteButton(kind,row,d.name||d.email,offset))
    area.append(card)
    continue
   }
@@ -287,12 +337,13 @@ async function inbox(kind,offset=0){
   card.querySelector('form').onsubmit=e=>{
    e.preventDefault()
    const status=card.querySelector('select').value
-   run(card.querySelector('button'),async()=>{
+   run(card.querySelector('form button'),async()=>{
     await call('request-status',{id:row.id,status})
     card.querySelector('b').textContent=status
-    card.lastChild.textContent='Saved. Contact the guest directly to let them know.'
+    card.querySelector('[role=status]').textContent='Saved. Contact the guest directly to let them know.'
    })
   }
+  card.append(deleteButton(kind,row,d.name,offset))
   area.append(card)
  }
  for(const [label,next] of [['Previous',offset-20],['Next',offset+20]]){

@@ -9,7 +9,7 @@ function button(label,fn){
  el.type='button';el.className='btn black';el.textContent=label;el.onclick=fn
  return el
 }
-export function publisher({call,sendPhoto,inbox,run,notify}){
+export function publisher({call,sendPhoto,inbox,run,notify,deleteButton}){
  const dialog=$('composer'),form=$('postForm'),files=$('postFiles'),status=$('postStatus')
  let type,row,entryId,page,photos=[],busy=false
  function clear(){
@@ -103,7 +103,7 @@ export function publisher({call,sendPhoto,inbox,run,notify}){
   area.append(bar)
   if(kind==='winner'){
    const hint=document.createElement('p')
-   hint.textContent='For someone who entered online, open their form under Giveaway entries to publish or edit their photo.'
+   hint.textContent='Publish new entrants from Giveaway entries. Deleting their winner announcement here keeps the entry.'
    area.append(hint)
   }
   const {rows}=await call('publications',{type:kind})
@@ -122,13 +122,18 @@ export function publisher({call,sendPhoto,inbox,run,notify}){
    const name=document.createElement('strong'),state=document.createElement('span')
    name.textContent=d.title
    state.textContent=(item.status==='Confirmed'?'Published':'Draft')+(kind==='album'?' · '+d.images.length+' photos':'')
-   card.append(name,state,button(kind==='album'?'Edit / add photos':'Edit',()=>open(kind,item)))
+   const edit=button(kind==='album'?'Edit / add photos':'Edit',()=>{
+    if(item.linked)open('winner',null,{...item,details:{display:d.title,award:d.body,photo:d.images[0]}})
+    else open(kind,item)
+   })
+   card.append(name,state,edit,deleteButton(item.linked?'award':kind,item,d.title))
    area.append(card)
   }
  }
  function entry(card,item,offset){
   const published=item.status==='Confirmed'
   card.append(button(published?'Edit or unpublish winner':'Publish winner',()=>open('winner',null,item,offset)))
+  if(published)card.append(deleteButton('award',item,item.details.display,offset))
  }
  return {list,entry}
 }
