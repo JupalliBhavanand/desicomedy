@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Event studio | Desi Comedy Live</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css?v=8"><script type="module" src="/admin.js?v=11"></script><link rel="icon" type="image/png" href="/logo.png"><style>#access{padding:0;border:none;background:transparent}#access #login{margin:10px}#accessError{color:#9a2300}#details a{overflow-wrap:anywhere;text-decoration:underline}</style></head>
+<body><header><div class="wrap bar"><a href="/" class="brand"><img src="/logo.png" alt="Desi Comedy Live" width="70" height="78" style="width:clamp(52px,6vw,70px);height:auto;display:block"></a><a href="/">View website ↗</a><button id="logout" hidden>Sign out</button></div></header>
+<main class="wrap">
+<p role="status" id="notice"></p>
+<button type="button" class="btn black" id="unlock" hidden>Unlock event studio</button>
+<dialog id="access"><form id="login" method="post">
+<div class="eyebrow"><i></i> Event studio</div><h2>Staff access<span>.</span></h2>
+<label>Email<input type="email" name="email" required autocomplete="username"></label>
+<label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+<button class="btn hot">Sign in ↗</button><p id="accessError" role="alert"></p></form></dialog>
+<section id="desk" hidden>
+<div class="heading"><h2>Event studio<span>.</span></h2><button id="new" class="btn hot">+ New show</button></div>
+<p id="mode"></p>
+<div id="sections"><button data-kind="shows" aria-pressed="true">Shows</button><button data-kind="mic">Open mic</button><button data-kind="private">Private events</button><button data-kind="giveaway">Giveaway entries</button><button data-kind="newsletter">Newsletter subscribers</button></div><section id="inbox" hidden></section><div id="showDesk"><button class="btn black" id="archiveToggle" type="button">Archived shows</button><div class="toolbar"><select id="event" aria-label="Choose a show"></select><button id="refresh" class="btn black">Refresh</button></div>
+<div id="details"></div></div>
+</section></main>
+<dialog id="editor"><button id="close" aria-label="Close">×</button>
+<h3>Publish a show</h3>
+<form id="create"><fieldset id="core">
+<label>Show title<input name="title" required maxlength="150"></label>
+<label>Venue and full address<input name="venue" required maxlength="190"></label>
+<label>Show date<input type="date" name="showDate" required></label><div>Start time <small id="zone"></small><div id="startClock" class="clock"></div></div>
+<label>External ticket link (optional)<input type="url" placeholder="https://tickets.example.com/your-show" maxlength="2000" name="ticketUrl"></label>
+<small>Paste the ticket provider’s event URL. Leave blank to show “Tickets coming soon”.</small></fieldset>
+<label>Event description<textarea name="description" maxlength="3000" rows="5" placeholder="Lineup, language, age limits and what to expect"></textarea></label>
+<fieldset><legend>Event photos</legend>
+<small>First photo is the cover. Add up to five images. Uploads are public.</small>
+<label>Upload photos<input id="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+<div class="urlRow"><input type="url" id="imageURL" aria-label="Image URL" placeholder="https://…" maxlength="1500"><button class="btn black" type="button" id="addURL">Add link</button></div>
+<div id="thumbs"></div></fieldset>
+<fieldset><legend>Schedule</legend><small id="agendaNote">Use local times on the show date. Entries are sorted by time.</small>
+<div id="agenda"></div><button class="btn black" type="button" id="addTime">+ Add activity</button></fieldset>
+<p id="error" role="alert"></p>
+<button id="saveEvent" type="submit" class="btn hot">Publish show ↗</button></form></dialog></body></html>

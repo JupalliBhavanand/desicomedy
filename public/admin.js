@@ -1,12 +1,12 @@
 import {mountScanner,stopScanner} from './scanner.js'
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone
-$('zone').textContent=zone+' · at least 35 minutes from now'
+$('zone').textContent=zone
 let shows=[],revision=0,archived=false
 function signedIn(ok){
- $('login').hidden=ok
+ $('unlock').hidden=ok
+ if(ok)$('access').close()
  $('desk').hidden=$('logout').hidden=!ok
  if(!ok){
   archived=false;revision++;inbox('shows');shows=[];$('editor').close();$('event').replaceChildren();$('details').replaceChildren()
@@ -20,10 +20,11 @@ async function call(path,body={}){
  if(!response.ok)throw Error(out.error)
  return out
 }
+$('unlock').onclick=()=>{$('accessError').textContent='';$('access').showModal()}
 function notify(text){$('notice').textContent=text}
 async function run(button,action){
  button.disabled=true;notify('');$('error').textContent=''
- try{await action()}catch(e){$($('editor').open?'error':'notice').textContent=e.message}
+ try{await action()}catch(e){$($('access').open?'accessError':$('editor').open?'error':'notice').textContent=e.message}
  finally{button.disabled=false}
 }
 function submit(id,action){
@@ -40,7 +41,7 @@ async function dashboard(selected=$('event').value){
  shows=out.shows.filter(s=>Boolean(s.info?.archived)===archived)
  $('archiveToggle').textContent=archived?'Back to active shows':'Archived shows ('+out.shows.filter(s=>s.info?.archived).length+')'
  signedIn(true)
- $('mode').textContent=out.checkout===false?'Event management is available. Ticket checkout is paused.':'Live inventory · Times are shown in the show’s time zone.'
+ $('mode').textContent='Times are shown in the show’s time zone. Ticket sales are handled by the linked provider.'
  $('event').replaceChildren(...shows.map(s=>new Option(s.title+' · '+stamp(s,s.starts),s.id)))
  if(!shows.length)$('event').add(new Option('No shows yet',''))
  $('event').value=shows.find(s=>s.id===selected)?.id||shows.find(s=>Date.parse(s.starts)>Date.now())?.id||shows.at(-1)?.id||''
@@ -50,18 +51,14 @@ async function details(){
  stopScanner()
  const current=++revision
  const s=shows.find(s=>s.id===$('event').value)
- if(archived)$('mode').textContent='Archived shows are hidden from customers. Existing tickets and check-in stay valid.'
+ if(archived)$('mode').textContent='Archived shows are hidden from customers.'
  if(!s&&archived){$('details').textContent='No archived shows.';return}
  if(!s){$('details').innerHTML='<div class="empty">Use New show to publish your first event.</div>';return}
- const left=s.capacity-s.released
- const closed=archived||Date.parse(s.starts)<=Date.now()+2100000
- const totals=[['Capacity',s.capacity],['Released',s.released],['Available',s.remaining],['Sold',s.sold],['Gross sales',money(s.sold*s.cents)]]
- $('details').innerHTML='<h3>'+esc(s.title)+'</h3><p>'+esc(s.venue)+' · '+esc(stamp(s,s.starts))+' ('+esc(s.zone)+') · '+money(s.cents)+'</p>'+
- '<div class="metrics">'+totals.map(([label,value])=>'<div>'+label+'<strong>'+value+'</strong></div>').join('')+'</div>'+
- '<div class="pair"><section class="box"><h3>Release tickets</h3>'+
- (closed?'<p>Sales closed.</p>':left?'<form id="release"><label>Quantity · '+left+' unreleased<input type="number" name="amount" min="1" max="'+left+'" required></label><button class="btn hot">Release now</button></form>':'<p>All tickets released.</p>')+
- '</section><section class="box"><h3>Guest check-in</h3><form id="check"><label>Single-use code<input name="code" required autocomplete="off"></label><button class="btn black">Admit once</button></form></section></div>'+
- '<section class="box"><h3>Bookings</h3><div id="records">Loading…</div></section>'
+ const url=s.info?.ticketUrl
+ const legacy=s.sold>0
+ $('details').innerHTML='<h3>'+esc(s.title)+'</h3><p>'+esc(s.venue)+' &middot; '+esc(stamp(s,s.starts))+' ('+esc(s.zone)+')</p>'+
+ '<p>'+(url&&URL.canParse(url)&&new URL(url).protocol==='https:'?'<a href="'+esc(url)+'" target="_blank" rel="noreferrer">View ticket page at '+esc(new URL(url).hostname)+' &#8599;</a>':'Tickets coming soon. Add an external ticket link in Edit show.')+'</p><div id="controls"></div>'+
+ (legacy?'<section class="box"><h3>Previous on-site tickets</h3><form id="check"><label>Single-use code<input name="code" required autocomplete="off"></label><button class="btn black">Admit once</button></form><div id="records">Loading.</div></section>':'')
  const editButton=document.createElement('button')
  editButton.className='btn black';editButton.textContent='Edit show'
  editButton.onclick=()=>editor(s)
@@ -69,7 +66,7 @@ async function details(){
  remove.className='btn hot';remove.textContent=archived?'Restore show':'Delete show'
  remove.onclick=()=>{
   const restore=archived
-  const message=restore?'Restore this show and reopen eligible sales?':'Remove this show from sale and move it to Archived shows? Existing tickets and open checkouts remain valid. No refunds or emails will be sent.'
+  const message=restore?'Restore this show and its ticket link?':'Remove this show from sale and move it to Archived shows? This does not cancel tickets or change the external listing.'
   if(!confirm(s.title+' - '+stamp(s,s.starts)+'\n\n'+message))return
   run(remove,async()=>{
    await call(restore?'restore-show':'delete-show',{id:s.id,revision:s.info?.revision??null,released:s.released})
@@ -80,12 +77,8 @@ async function details(){
  const actions=document.createElement('p')
  if(!archived)actions.append(editButton,' ')
  actions.append(remove)
- $('details').querySelector('.metrics').before(actions)
- if($('release'))submit('release',async f=>{
-  const amount=Number(f.amount)
-  await call('release',{id:s.id,expected:s.released,amount})
-  await dashboard(s.id);notify(amount+' released for '+s.title)
- })
+ $('controls').append(actions)
+ if(!legacy)return
  mountScanner($('check'),notify)
  submit('check',async f=>{
   stopScanner()
@@ -207,21 +200,18 @@ function localStart(s){
  const d=new Date(s.starts)
  return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
 }
-const initialHint=$('releaseHint').textContent
+
 function editor(s){
  editing=s||null
  $('create').reset()
  $('error').textContent=''
  const fields=$('create').elements
  setClock($('startClock'),s?localStart(s).slice(11):'','Show start')
- fields.released.readOnly=!!s
- fields.price.readOnly=!!s?.released
- fields.capacity.min=Math.max(1,s?.released||0)
- $('releaseHint').textContent=s?'Use Release tickets in the dashboard to increase inventory.'+(s.released?' Price is locked after release.':'')+' Changes do not email ticket holders.':initialHint
+ fields.ticketUrl.value=s?.info?.ticketUrl||''
  if(s){
-  for(const key of ['title','venue','capacity','released'])fields.namedItem(key).value=s[key]
+  for(const key of ['title','venue'])fields.namedItem(key).value=s[key]
   fields.showDate.value=localStart(s).slice(0,10)
-  fields.price.value=(s.cents/100).toFixed(2)
+
  }
  $('editor').querySelector('h3').textContent=s?'Edit show':'Publish a show'
  $('saveEvent').textContent=s?'Save changes':'Publish show ↗'
@@ -243,7 +233,7 @@ submit('create',async f=>{
  if(target)Object.assign(payload,{id:target.id,revision:target.info?.revision??null})
  f.starts=f.showDate+'T'+readClock($('startClock'))
  const sameTime=target&&f.starts===localStart(target)
- Object.assign(payload,{title:f.title.trim(),venue:f.venue.trim(),zone:sameTime?target.zone:zone,starts:sameTime?target.starts:new Date(f.starts).toISOString(),capacity:Number(f.capacity),released:Number(f.released),cents:Math.round(Number(f.price)*100)})
+ Object.assign(payload,{title:f.title.trim(),venue:f.venue.trim(),zone:sameTime?target.zone:zone,starts:sameTime?target.starts:new Date(f.starts).toISOString(),ticketUrl:f.ticketUrl.trim()})
  const pending=[...photos]
  for(const p of pending)payload.images.push(await sendPhoto(p))
  if(!$('editor').open||target!==editing)return
@@ -268,7 +258,7 @@ async function inbox(kind,offset=0){
  if(kind==='shows')return
  const heading=document.createElement('div')
  heading.className='heading'
- heading.innerHTML='<h3>'+(kind==='mic'?'Open mic registrations':'Private event requests')+'</h3><button class="btn black">Refresh</button>'
+ heading.innerHTML='<h3>'+({mic:'Open mic registrations',private:'Private event requests',newsletter:'Newsletter subscribers',giveaway:'Giveaway entries'}[kind])+'</h3><button class="btn black">Refresh</button>'
  const refresh=heading.querySelector('button')
  refresh.onclick=()=>run(refresh,()=>inbox(kind))
  area.append(heading)
@@ -278,6 +268,23 @@ async function inbox(kind,offset=0){
  for(const row of rows){
   const d=row.details,card=document.createElement('details')
   card.className='box request'
+  if(kind==='newsletter'||kind==='giveaway'){
+   const winner=row.status==='Confirmed'
+   card.innerHTML='<summary><strong>'+esc(d.name||d.email)+'</strong><span>'+esc(new Date(row.created).toLocaleDateString('en-US'))+'</span><b>'+(winner?'Published winner':'')+'</b></summary><p>'+esc(d.email)+(d.phone?' &middot; '+esc(d.phone):'')+'</p>'
+   if(kind==='giveaway'){
+    const btn=document.createElement('button')
+    btn.className='btn black'
+    btn.textContent=winner?'Unpublish winner':'Publish winner'
+    btn.onclick=()=>run(btn,async()=>{
+     if(!confirm((winner?'Remove from the winners page? ':'Publish this name on the winners page? ')+d.display))return
+     await call('request-status',{kind,id:row.id,status:winner?'New':'Confirmed'})
+     await inbox(kind,offset)
+    })
+    card.append(btn)
+   }
+   area.append(card)
+   continue
+  }
   card.innerHTML='<summary><strong>'+esc(d.name)+'</strong><span>'+esc(d.performance||d.occasion)+' · '+esc(d.city)+' · '+esc(d.date||'Next available')+'</span><b>'+esc(row.status)+'</b></summary>'+
   '<p>Received '+esc(new Date(row.created).toLocaleString())+'<br>Reference '+esc(row.id)+'</p><dl>'+
   Object.entries(captions).filter(([k])=>d[k]).map(([k,title])=>'<dt>'+title+'</dt><dd>'+esc(k==='time'&&/^\d\d:\d\d$/.test(d[k])?new Date('2000-01-01T'+d[k]+'Z').toLocaleTimeString('en-US',{timeZone:'UTC',hour12:true,hour:'numeric',minute:'2-digit'}):d[k])+'</dd>').join('')+

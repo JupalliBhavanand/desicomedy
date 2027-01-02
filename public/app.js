@@ -1,16 +1,13 @@
 const $=id=>document.getElementById(id)
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-let shows=[],available=false,checkout=false
+let shows=[],available=false
 async function api(path,body){
- if(path==='book'&&!checkout)throw Error('Checkout is paused.')
  const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
  const out=await r.json().catch(()=>({error:'Could not reach the box office. Please retry or call +1 408-375-5746.'}))
  if(path==='shows'){
   available=r.ok&&out.requests===true
-  if(checkout!==out.live){shows=[];$('showsList').replaceChildren()}
-  checkout=r.ok&&out.live===true
-  $('salesStatus').hidden=available&&(checkout||!out.shows?.some(s=>s.released>0&&!closed(s)))
-  $('salesStatus').textContent=available?'Ticket checkout is paused. Open mic and private event requests are open.':checkout?'Event requests are temporarily unavailable.':'Ticket sales and event requests are temporarily unavailable.'
+  $('salesStatus').hidden=available
+  $('salesStatus').textContent='Event requests are temporarily unavailable.'
   if(!r.ok||!out.calendar){
    shows=[];$('spotlight').replaceChildren();$('showsList').textContent='Ticket sales are temporarily unavailable. Please check back soon.'
    throw Error('Sales unavailable')
@@ -26,7 +23,7 @@ function panel(html){
  $('modal').scrollTop=0
 }
 $('close').onclick=()=>$('modal').close()
-$('modal').onclose=()=>{$('panel').replaceChildren();if(location.pathname==='/admin'||location.search)history.replaceState(null,'','/')}
+$('modal').onclose=()=>{$('panel').replaceChildren();if(location.search)history.replaceState(null,'','/')}
 $('menu').onclick=()=>$('menu').setAttribute('aria-expanded',$('nav').classList.toggle('open'))
 $('nav').onclick=()=>{$('nav').classList.remove('open');$('menu').setAttribute('aria-expanded',false)}
 $('ticker').innerHTML='<span>'+['Stand-up Comedy','Open Mic','Private Events','Bollywood Bingo','Comedy & DJ Nights','Live Shows'].map(x=>'<b>✳</b>'+x).join('')+'</span>'
@@ -109,32 +106,29 @@ for(const [id,dir] of [['next',1],['prev',-1]])$(id).onclick=()=>{
 }
 const date=(s,options)=>new Date(s.starts).toLocaleString('en-US',{timeZone:s.zone,...options})
 const when=s=>date(s,{weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
-const price=s=>'$'+(s.cents/100).toFixed(2)
-const closed=s=>Date.parse(s.starts)<=Date.now()+2100000
+function ticketLink(s){
+ const url=s.info?.ticketUrl
+ if(!url||!URL.canParse(url)||new URL(url).protocol!=='https:')return '<span>Tickets coming soon</span>'
+ return '<a class="btn hot" rel="noreferrer" href="'+esc(url)+'">Buy a ticket &#8599;</a>'
+}
 function ticket(s,featured){
  const row=document.createElement('article')
  row.className='ticket'
- const label=closed(s)?'Sales closed':!s.released?'Coming soon':!s.remaining?(s.released<s.capacity?'More to come':s.sold<s.released?'All held':'Sold out'):''
- const flag=!checkout&&!label?'General admission':featured?'★ Featured show':label|| (s.remaining<=10?s.remaining+' left in this release':'On sale now')
+ const flag=featured?'Featured show':'Live show'
  const time='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>'
  const pin='<svg viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 0 1 16 0q0 5-8 13Z"/><circle cx="12" cy="9" r="3"/></svg>'
  row.innerHTML='<div class="stage"><time>'+date(s,{month:'short'})+'<b>'+date(s,{day:'2-digit'})+'</b></time><span class="flag">'+flag+'</span><h3>'+esc(s.title)+'</h3></div>'+
  '<div class="lines"><div>'+time+esc(when(s))+'</div><div>'+pin+esc(s.venue)+'</div></div>'+
- '<div class="stub"><div><strong>'+price(s)+'</strong><small>General admission</small></div><button class="btn hot" '+(label?'disabled':'')+'>'+(label||(checkout?'Buy ticket ↗':'Ticket options ↗'))+'</button></div>'
+ '<div class="stub">'+ticketLink(s)+'</div>'
  const img=new Image()
  img.alt='';img.loading=featured?'eager':'lazy';img.draggable=false
  img.onerror=()=>{img.onerror=null;img.src='/live-33.jpg'}
  img.src=s.poster||s.info?.images?.[0]||'/live-33.jpg'
  row.firstChild.prepend(img)
- row.querySelector('button').onclick=()=>book(s)
- if(!closed(s)&&!s.remaining&&s.sold<s.released){
-  const resume=row.querySelector('button')
-  resume.disabled=false;resume.textContent='Resume checkout'
- }
  const more=document.createElement('button')
  more.className='moreEvent'
  more.textContent=s.info?.schedule?.length?'Event details & schedule →':'Event details →'
- more.onclick=()=>eventPage(s,label)
+ more.onclick=()=>eventPage(s)
  const lines=row.querySelector('.lines')
  if(s.info?.description){
   const snippet=document.createElement('p')
@@ -177,7 +171,7 @@ $('filter').onchange=()=>{featureIndex=0;render()}
 async function refresh(){
  const out=await api('shows')
  const before=$('filter').value
- if($('showsList').children.length&&JSON.stringify(shows)===JSON.stringify(out.shows)&&shows.every(s=>Math.abs(Date.parse(s.starts)-Date.now()-2100000)>60000))return; shows=out.shows
+ if($('showsList').children.length&&JSON.stringify(shows)===JSON.stringify(out.shows))return; shows=out.shows
  $('filter').replaceChildren(new Option('All locations',''))
  for(const v of new Set(shows.map(s=>s.venue)))$('filter').add(new Option(v,v,false,v===before))
  render()
@@ -201,29 +195,10 @@ function showInfo(s){
  (description?'<p class="description">'+esc(description)+'</p>':'')+
  (schedule.length?'<h4>Show schedule</h4><ol class="timeline">'+schedule.map(({time,label})=>'<li><time>'+clock(time)+'</time><span>'+esc(label)+'</span></li>').join('')+'</ol>':'')
 }
-function eventPage(s,disabled){
- panel('<h3>'+esc(s.title)+'</h3><p>'+esc(when(s))+'<br>'+esc(s.venue)+'</p>'+showInfo(s)+'<button id="eventBook" class="btn hot" '+(disabled?'disabled':'')+'>'+(disabled||(checkout?'Buy ticket · ':'Ticket options · ')+price(s))+'</button>')
- $('eventBook').onclick=()=>book(s)
+function eventPage(s){
+ panel('<h3>'+esc(s.title)+'</h3><p>'+esc(when(s))+'<br>'+esc(s.venue)+'</p>'+showInfo(s)+ticketLink(s))
 }
-function book(s){
- location.assign('/checkout.html?show='+encodeURIComponent(s.id))
-}
-async function start(){
- await refresh()
- 
- const params=new URLSearchParams(location.search)
- if(params.has('cancelled'))panel('<h3>Checkout cancelled</h3><p>Use the same email to resume checkout. Unpaid holds expire after about 34 minutes.</p>')
- if(params.has('order')){
- panel('<h3>Confirming payment</h3><p>Your ticket will be emailed once payment is confirmed.</p>')
- for(let i=0;i<12&&$('modal').open;i++){
- const o=await api('status',{id:params.get('order')})
- if(!$('modal').open)return
- if(o.paid){panel('<h3>Payment received</h3><p>'+(o.sent?'Your PDF ticket has been sent.':'Your ticket is being emailed.')+' Show the QR at the door.</p>');return}
- await new Promise(resolve=>setTimeout(resolve,5000))
- }
- }
-}
-start().catch(()=>{if($('salesStatus').hidden)$('showsList').textContent='Could not load shows. Refresh to try again.'})
+refresh().catch(()=>{if($('salesStatus').hidden)$('showsList').textContent='Could not load shows. Refresh to try again.'})
 setInterval(()=>{if(!document.hidden&&!$('modal').open)refresh().catch(()=>{})},30000)
 
 function requestForm(kind){
