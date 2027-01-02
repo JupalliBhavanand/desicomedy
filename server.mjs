@@ -1,6 +1,7 @@
 import {isIP} from 'node:net'
 import {eventDetails,upload} from './event-details.mjs'
 import {createServer} from 'node:http'
+import {publications} from './publications.mjs'
 import {requests} from './requests.mjs'
 import {randomUUID,timingSafeEqual,createHash,createHmac} from 'node:crypto'
 import {readFileSync} from 'node:fs'
@@ -84,6 +85,7 @@ function limit(key,max){
 }
 setInterval(()=>{for(const [k,v] of limits)if(v.until<Date.now())limits.delete(k)},60000).unref()
 async function api(path,b,req,res){
+ if(path.startsWith('/api/feed/')&&req.method==='GET')return publications('feed',{type:path.slice(10)},{db,fail,checkId})
  if(path==='/api/winners'&&req.method==='GET')return requests('winners',{}, {db,fail,checkId})
  if(path==='/api/shows'&&req.method==='GET'){
   const shows=calendarReady?await calendar():[]
@@ -102,6 +104,8 @@ async function api(path,b,req,res){
  if(req.headers.origin&&req.headers.origin!=='https://'+req.headers.host)fail('Invalid origin',403)
  const result=authenticate(path,b,req,res)
  if(result)return result
+ if(path==='/api/admin/publications')return publications('list',b,requestContext)
+ if(path==='/api/admin/publish')return publications('save',b,requestContext)
  if(path==='/api/admin/requests')return requests('list',b,requestContext)
  if(path==='/api/admin/request-status')return requests('status',b,requestContext)
  if(path==='/api/admin/dashboard')return {live:true,shows:await calendar(true)}
@@ -168,7 +172,7 @@ async function api(path,b,req,res){
 const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml',json:'application/json',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'}
 // Explicit file URLs keep static assets in the traced server bundle.
 const assets=new Map([
- ...['studio.html','newsletter.html','giveaway.html','community.css','community.js'].map(n=>['/'+n,new URL('./public/'+n,import.meta.url)]),
+ ...['studio.html','newsletter.html','giveaway.html','community.css','community.js','publishing.js','feed.js','publishing.css'].map(n=>['/'+n,new URL('./public/'+n,import.meta.url)]),
  ['/admin.css',new URL('./public/admin.css',import.meta.url)],
  ['/admin.html',new URL('./public/admin.html',import.meta.url)],
  ['/admin.js',new URL('./public/admin.js',import.meta.url)],
@@ -207,7 +211,7 @@ export async function handle(req,res){
  }
  const ip=clientAddress(req)
  if(path.startsWith('/api/')&&path!=='/api/stripe/webhook')limit('api:'+ip,240)
- if(path==='/api/admin/image')limit('img:'+ip,25)
+ if(path==='/api/admin/image')limit('img:'+ip,100)
  if(path==='/api/shows'&&req.method==='GET')limit('calendar:'+ip,60)
  if(path==='/api/status')limit('status:'+ip,50)
  if(path==='/logo.png'){
@@ -227,7 +231,7 @@ export async function handle(req,res){
  if(path.startsWith('/api/')){
  let body=''
  req.setEncoding('utf8')
- for await(const chunk of req){body+=chunk;if(body.length>(['/api/admin/show','/api/admin/event-details','/api/admin/update-show'].includes(path)?24000:5000))fail('Request too large',413)}
+ for await(const chunk of req){body+=chunk;if(body.length>(path==='/api/admin/publish'?64000:['/api/admin/show','/api/admin/event-details','/api/admin/update-show'].includes(path)?24000:5000))fail('Request too large',413)}
  res.end(JSON.stringify(await api(path,body?JSON.parse(body):{},req,res)));return
  }
  // Vercel serves public/ from its CDN, outside the function filesystem.
